@@ -34,7 +34,28 @@ const TOUR_CAT_LABELS = {
     A0301:'레포츠', A0302:'육상레포츠', A0303:'수상레포츠', A0304:'항공레포츠',
     A0401:'쇼핑', A0502:'음식점', B0201:'숙박',
 };
+/* 새 분류코드(lclsSystm) → 이름.
+   관광공사가 cat1~3을 비워서 보내므로 이제 이쪽이 기준이다.
+   날씨 추천(실내 판별)과 맞춤코스(취향 고르기)가 이 이름을 보고 고르기 때문에,
+   비어 있으면 카페·문화시설을 못 찾는다. 앞부분이 긴 코드부터 맞춰 본다. */
+const TOUR_LCLS_LABELS = {
+    NA:'자연관광지',
+    HS01:'역사관광지', HS02:'역사관광지', HS03:'역사관광지 · 종교성지', HS:'역사관광지',
+    EX:'체험관광지',
+    VE01:'건축/조형물', VE02:'체험관광지 · 테마시설', VE03:'휴양관광지 · 공원', VE04:'관광지 · 거리',
+    VE06:'문화시설 · 공연장', VE07:'문화시설 · 전시시설', VE09:'문화시설 · 교육시설', VE12:'문화시설 · 복합문화공간',
+    VE:'관광지',
+    LS:'레포츠', AC05:'레포츠 · 캠핑', AC:'숙박', SH06:'쇼핑 · 전통시장', SH:'쇼핑',
+    FD01:'음식점 · 한식', FD0201:'음식점 · 중식', FD0202:'음식점 · 일식', FD0203:'음식점 · 양식',
+    FD03:'음식점 · 간이음식', FD05:'음식점 · 카페', FD:'음식점',
+    EV:'축제',
+};
 function tourCatLabel(it) {
+    const lcls = String(it.lclsSystm3 || it.lclsSystm2 || it.lclsSystm1 || '');
+    for (let n = 6; n >= 2; n -= 2) {
+        const label = lcls.length >= n && TOUR_LCLS_LABELS[lcls.slice(0, n)];
+        if (label) return label;
+    }
     const code = it.cat2 || (it.cat3||'').slice(0,5);
     return TOUR_CAT_LABELS[code] || '한국관광공사 제공';
 }
@@ -91,6 +112,7 @@ function mapTourItem(it) {
         addr:  ((it.addr1||'')+' '+(it.addr2||'')).trim(),
         ...sejongCoord(it.mapy, it.mapx),
         desc:  tourCatLabel(it),
+        lcls:  String(it.lclsSystm3||''),   // 새 분류코드 — 쇼핑에서 시장만 고를 때 쓴다
         tel:   it.tel||'',
         /* 관광공사 사진 주소는 http로 오는데, 안드로이드 앱은 보안 정책상
            http 이미지를 막아 사진이 안 보인다. https로 바꿔서 넘긴다. */
@@ -106,12 +128,19 @@ function tourApiUrl(contentTypeId, rows, pageNo) {
             serviceKey:    API_CONFIG.DATA_GO_KR_KEY,
             numOfRows: rows, pageNo,
             MobileOS:'ETC', MobileApp:'Yero', _type:'json',
-            areaCode: API_CONFIG.TOUR_AREA_CODE, contentTypeId,
+            lDongRegnCd: API_CONFIG.TOUR_LDONG_CODE, contentTypeId,
         });
 }
 
-/* 국문관광정보 API — contentTypeId: 12=관광지, 14=문화시설, 15=축제, 39=음식점
-   세종시(areaCode=8)에 "분류된 전체" 데이터를 가져온다 — 다른 지역은 포함되지 않음.
+/* 쇼핑(38) 중 여행지로 볼 만한 곳만 남긴다.
+   세종 쇼핑 22곳 중 19곳이 올리브영·노브랜드 같은 일반 매장(SH04)이라 그대로 넣으면
+   관광명소가 매장으로 뒤덮인다. 전통시장(SH06)과 한글상점이 속한 SH05만 쓴다. */
+function isTravelShopping(place) {
+    return /^SH0[56]/.test(place.lcls || '');
+}
+
+/* 국문관광정보 API — contentTypeId: 12=관광지, 14=문화시설, 15=축제, 38=쇼핑, 39=음식점
+   세종시(법정동 시도코드 36110)에 "분류된 전체" 데이터를 가져온다 — 다른 지역은 포함되지 않음.
    totalCount를 읽어 페이지를 끝까지 순회하므로 100건이 넘어도 전부 표시된다.
    거리 계산·가까운 순 정렬은 places.js에서 좌표 기반으로 처리한다. */
 async function callTourApi(contentTypeId, rows=100) {
@@ -148,7 +177,7 @@ function festivalUrl(year, pageNo) {
             serviceKey: API_CONFIG.DATA_GO_KR_KEY,
             numOfRows: 100, pageNo,
             MobileOS:'ETC', MobileApp:'Yero', _type:'json',
-            areaCode: API_CONFIG.TOUR_AREA_CODE,
+            lDongRegnCd: API_CONFIG.TOUR_LDONG_CODE,
             eventStartDate: `${year}0101`,   // 올해 안에 열리는 것만
             eventEndDate:   `${year}1231`,
         });
@@ -217,7 +246,6 @@ function isFestivalPlace(place) {
     return /축제|페스티벌|문화제/.test(name);
 }
 
-/* 웰니스 관광 API */
 /* ── 무장애 여행정보 (한국관광공사 KorWithService2) ──────────────────
    여로의 핵심인 "휠체어·유모차로 갈 수 있는 곳"을 실제 데이터로 확인한다.
    ① 목록(areaBasedList2)으로 세종시 무장애 등록 장소를 받고
@@ -331,7 +359,7 @@ async function fetchBarrierFreeMapFromApi() {
             serviceKey: API_CONFIG.DATA_GO_KR_KEY,
             numOfRows: 100, pageNo: 1,
             MobileOS:'ETC', MobileApp:'Yero', _type:'json',
-            areaCode: API_CONFIG.TOUR_AREA_CODE,
+            lDongRegnCd: API_CONFIG.TOUR_LDONG_CODE,
         });
     const json = await safeFetch(url);
     const list = extractItems(json);
@@ -381,24 +409,31 @@ function barrierFreeFallback() {
     return _barrierFreeFallbackIndex;
 }
 
+/* 웰니스 관광정보 (한국관광공사 WellnessTursmService)
+   국문관광정보와 항목 이름이 다르다 (baseAddr·mapX·mapY·orgImage 등).
+   세종에 등록된 곳이 없으면 0건이 오고, 그때는 목록에 아무것도 더해지지 않는다. */
 async function callWellnessApi(rows=10) {
     if (!API_CONFIG.DATA_GO_KR_KEY) return null;
-    const url = 'https://apis.data.go.kr/B551011/wellnessTourInfo/wellnessList?' +
+    const url = 'https://apis.data.go.kr/B551011/WellnessTursmService/areaBasedList?' +
         new URLSearchParams({
             serviceKey: API_CONFIG.DATA_GO_KR_KEY,
             numOfRows:rows, pageNo:1,
             MobileOS:'ETC', MobileApp:'Yero', _type:'json',
-            areaCode: API_CONFIG.TOUR_AREA_CODE,
+            langDivCd: 'KOR',     // 필수값 — 빠지면 오류가 난다
+            lDongRegnCd: API_CONFIG.TOUR_LDONG_CODE,
         });
     const json = await safeFetch(url);
     if (!json) return null;
-    return extractItems(json).map(it=>({
-        id:    'wellness-'+(it.contentid||it.title),
-        name:  (it.title||it.name||'').trim(),
-        addr:  (it.addr1||it.address||'').trim(),
-        ...sejongCoord(it.mapy||it.latitude, it.mapx||it.longitude),
-        desc:  it.overview||it.cat3||'🧘 웰니스 힐링 추천 장소',
+    const items = extractItems(json);
+    console.info(`[웰니스API] 세종시 ${items.length}건 수신`);
+    return items.map(it=>({
+        id:    'wellness-'+(it.contentId||it.title),
+        name:  (it.title||'').trim(),
+        addr:  ((it.baseAddr||'')+' '+(it.detailAddr||'')).trim(),
+        ...sejongCoord(it.mapY, it.mapX),
+        desc:  '🧘 웰니스 힐링 추천 장소',
         tel:   it.tel||'',
+        image: String(it.orgImage||it.thumbImage||'').replace(/^http:\/\//, 'https://'),
         source:'wellness',
     })).filter(p=>p.name);
 }

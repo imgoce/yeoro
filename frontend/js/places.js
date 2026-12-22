@@ -11,8 +11,9 @@ const PLACES_CACHE_TTL = 10 * 60 * 1000;   // 10분
    앱을 새로 깔아도 "그대로인데?" 하는 상황이 된다.
    v3 — 관광공사 + 카카오맵 합치기(중복 제거) 적용
    v4 — 직접 고른 장소 목록(local-places.js) 추가
-   v5 — 세종시 밖(공주·청주·대전 경계) 장소 제외 */
-const PLACES_CACHE_VER = 'v5';
+   v5 — 세종시 밖(공주·청주·대전 경계) 장소 제외
+   v6 — 관광공사 지역코드를 법정동 코드로 바꿈 (받는 장소가 크게 늘었다) */
+const PLACES_CACHE_VER = 'v6';
 
 function loadPlacesFromStorage(category) {
     try {
@@ -195,15 +196,16 @@ async function getPlaces(category, options = {}) {
     try {
         if (category === '관광명소') {
             /* 세종시로 분류된 볼거리를 전부 표시:
-               관광공사(관광지12 + 문화시설14 + 레포츠28 + 여행코스25 + 웰니스)
+               관광공사(관광지12 + 문화시설14 + 레포츠28 + 여행코스25 + 쇼핑38 중 시장 + 웰니스)
                + 카카오맵(AT4 관광명소, CT1 문화시설)
                관광공사에 없는 최신 장소는 카카오맵이 채워준다. */
-            const [tour, culture, leports, course, wellness,
+            const [tour, culture, leports, course, shopping, wellness,
                    kakaoSpot, kakaoCulture, barrierFree] = await Promise.all([
                 callTourApi('12', 100),
                 callTourApi('14', 100),
                 callTourApi('28', 100),
                 callTourApi('25', 100),
+                callTourApi('38', 100),    // 아래에서 전통시장 등만 남긴다
                 callWellnessApi(8),
                 callKakaoCategory('AT4', 15),
                 callKakaoCategory('CT1', 10),
@@ -212,7 +214,8 @@ async function getPlaces(category, options = {}) {
             /* 관광공사끼리는 contentid가 같으면 같은 장소다 */
             const seen = new Set();
             const tourAll = [...(tour||[]), ...(culture||[]), ...(leports||[]),
-                             ...(course||[]), ...(wellness||[])].filter(p=>{
+                             ...(course||[]), ...(shopping||[]).filter(isTravelShopping),
+                             ...(wellness||[])].filter(p=>{
                 if (seen.has(p.id)) return false;
                 seen.add(p.id); return true;
             });

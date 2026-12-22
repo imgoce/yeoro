@@ -1,6 +1,7 @@
 ﻿/* ── 세종 지역에서 직접 고른 장소 ─────────────────────────────────
    관광공사·카카오맵이 놓치는 동네 가게와 공원을 손으로 정리한 목록이다.
-   (조치원 음식점 24곳 · 개인 카페 21곳 · 관광명소 7곳)
+   (음식점 19곳 · 개인 카페 20곳 · 관광명소 3곳)
+   관광공사에 등록된 곳은 여기 두지 않는다 — 관광공사 자료를 쓴다.
 
    좌표는 카카오맵에서 미리 찾아 넣어 두었다. 앱을 켤 때마다 주소를
    좌표로 바꾸는 요청을 50번 넘게 보내면 목록이 느려지기 때문이다.
@@ -13,8 +14,6 @@ const CURATED_PLACES = [
       lat:36.614775, lng:127.2857293, desc:'음식점 > 중식 > 중국요리', tel:'044-862-1236', placeUrl:'http://place.map.kakao.com/605853329', source:'local' },
     { id:'local-2', cat:'음식점', name:'안터반점', addr:'세종특별자치시 조치원읍 산책2길 45',
       lat:36.5950633, lng:127.3018834, desc:'음식점 > 중식', tel:'044-862-1126', placeUrl:'http://place.map.kakao.com/22379403', source:'local' },
-    { id:'local-3', cat:'음식점', name:'조치원짬뽕 본점', addr:'세종특별자치시 조치원읍 돌마루2길 7',
-      lat:36.6064569, lng:127.2919555, desc:'음식점 > 중식 > 중국요리', tel:'', placeUrl:'http://place.map.kakao.com/24375538', source:'local' },
     { id:'local-4', cat:'음식점', name:'스시애용', addr:'세종특별자치시 조치원읍 으뜸길 226',
       lat:36.6016101, lng:127.2968672, desc:'음식점 > 일식 > 초밥,롤', tel:'', placeUrl:'http://place.map.kakao.com/2044888581', source:'local' },
     { id:'local-5', cat:'음식점', name:'이바돔', addr:'세종특별자치시 조치원읍 새내11길 11',
@@ -25,8 +24,6 @@ const CURATED_PLACES = [
       lat:36.5429867, lng:127.2545721, desc:'서비스,산업 > 기업', tel:'', placeUrl:'http://place.map.kakao.com/906936102', source:'local' },
     { id:'local-8', cat:'음식점', name:'홍대감숯불갈비', addr:'세종특별자치시 조치원읍 큰말6길 2',
       lat:36.5972222, lng:127.2903919, desc:'음식점 > 한식 > 육류,고기 > 갈비', tel:'044-866-2299', placeUrl:'http://place.map.kakao.com/16625777', source:'local' },
-    { id:'local-9', cat:'음식점', name:'돈스', addr:'세종특별자치시 조치원읍 돌마루7길 6',
-      lat:36.6073508, lng:127.2934332, desc:'음식점 > 일식 > 돈까스,우동', tel:'044-868-5866', placeUrl:'http://place.map.kakao.com/11088372', source:'local' },
     /* local-10 굴이야기 반석본점 · local-11 무봉리토종순대국 노은점 —
        둘 다 대전 유성구라 세종시 밖이어서 뺐다. */
     { id:'local-12', cat:'음식점', name:'황바우숯불갈비', addr:'세종특별자치시 조치원읍 큰말2길 1',
@@ -43,8 +40,6 @@ const CURATED_PLACES = [
       lat:36.6021623, lng:127.2911078, desc:'음식점 > 한식 > 감자탕', tel:'044-862-0913', placeUrl:'http://place.map.kakao.com/11148917', source:'local' },
     { id:'local-18', cat:'음식점', name:'포레스트오늘숲 세종조치원점', addr:'세종특별자치시 조치원읍 도장말길 45',
       lat:36.591214, lng:127.2963815, desc:'음식점 > 아시아음식 > 동남아음식 > 베트남음식', tel:'070-4070-6678', placeUrl:'http://place.map.kakao.com/2128964257', source:'local' },
-    { id:'local-19', cat:'음식점', name:'신흥파닭', addr:'세종특별자치시 조치원읍 충현로 91',
-      lat:36.5967014, lng:127.2954917, desc:'음식점 > 치킨', tel:'044-865-5616', placeUrl:'http://place.map.kakao.com/27327527', source:'local' },
     { id:'local-20', cat:'음식점', name:'덕윤당', addr:'세종특별자치시 조치원읍 으뜸길 197',
       lat:36.6003225, lng:127.296831, desc:'음식점 > 일식', tel:'', placeUrl:'http://place.map.kakao.com/380251220', source:'local' },
     { id:'local-21', cat:'음식점', name:'몽마르뜨', addr:'세종특별자치시 조치원읍 조치원로 31',
@@ -67,8 +62,6 @@ const CURATED_PLACES = [
       lat:36.4744516, lng:127.2758606, desc:'음식점 > 카페', tel:'', placeUrl:'http://place.map.kakao.com/1008433391', source:'local' },
     { id:'local-30', cat:'카페', name:'히피', addr:'세종특별자치시 금남면 용포로 94-1',
       lat:36.4670437, lng:127.2818034, desc:'음식점 > 카페', tel:'0502-5553-7759', placeUrl:'http://place.map.kakao.com/533241864', source:'local' },
-    { id:'local-31', cat:'카페', name:'커피D', addr:'세종특별자치시 금남면 금남구즉로 60',
-      lat:36.4716622, lng:127.2863189, desc:'음식점 > 카페', tel:'070-4325-6547', placeUrl:'http://place.map.kakao.com/143865725', source:'local' },
     { id:'local-32', cat:'카페', name:'로흐뚜', addr:'세종특별자치시 조치원읍 은행나무1길 32',
       lat:36.590036, lng:127.2928011, desc:'음식점 > 카페', tel:'044-867-9333', placeUrl:'http://place.map.kakao.com/148030967', source:'local' },
     { id:'local-33', cat:'카페', name:'스텔라온커피', addr:'세종특별자치시 시청대로 213',
@@ -97,18 +90,10 @@ const CURATED_PLACES = [
       lat:36.4915982, lng:127.2588513, desc:'음식점 > 카페', tel:'0507-1429-2059', placeUrl:'http://place.map.kakao.com/1130293739', source:'local' },
     { id:'local-45', cat:'카페', name:'오소리 파이클럽', addr:'세종특별자치시 나성북1로 12',
       lat:36.491067, lng:127.2573875, desc:'음식점 > 카페 > 테마카페 > 디저트카페', tel:'070-7543-6497', placeUrl:'http://place.map.kakao.com/1466111932', source:'local' },
-    { id:'local-46', cat:'관광명소', name:'베어트리파크', addr:'세종특별자치시 전동면 신송로 217',
-      lat:36.6719859, lng:127.2101124, desc:'여행 > 관광,명소 > 수목원,식물원', tel:'044-866-7766', placeUrl:'http://place.map.kakao.com/21288904', source:'local' },
-    { id:'local-47', cat:'관광명소', name:'대통령기록관', addr:'세종특별자치시 다솜로 250',
-      lat:36.5015845, lng:127.2731462, desc:'사회,공공기관 > 행정기관부속시설', tel:'044-211-2000', placeUrl:'http://place.map.kakao.com/8700031', source:'local' },
     { id:'local-48', cat:'관광명소', name:'제천뜰근린공원', addr:'세종특별자치시 종촌동 676',
       lat:36.5036417, lng:127.2480494, desc:'여행 > 공원 > 도시근린공원', tel:'', placeUrl:'http://place.map.kakao.com/401692981', source:'local' },
-    { id:'local-49', cat:'관광명소', name:'조천연꽃공원', addr:'세종특별자치시 조치원읍 번암리 34-1',
-      lat:36.5854437, lng:127.3008067, desc:'여행 > 공원 > 도시근린공원', tel:'', placeUrl:'http://place.map.kakao.com/18887558', source:'local' },
     { id:'local-50', cat:'관광명소', name:'신안저수지', addr:'세종특별자치시 조치원읍 신안리 406',
       lat:36.6134938, lng:127.2810991, desc:'여행 > 관광,명소 > 저수지', tel:'', placeUrl:'http://place.map.kakao.com/8399543', source:'local' },
-    { id:'local-51', cat:'관광명소', name:'금강수변공원', addr:'세종특별자치시 보람동 623-1',
-      lat:36.4828301, lng:127.2919776, desc:'여행 > 공원', tel:'', placeUrl:'http://place.map.kakao.com/1141015590', source:'local' },
     { id:'local-52', cat:'관광명소', name:'수원지공원', addr:'세종특별자치시 조치원읍 수원지길 49',
       lat:36.6064468, lng:127.300659, desc:'여행 > 관광,명소 > 공원', tel:'', placeUrl:'', source:'local' },
 ];
