@@ -1,7 +1,7 @@
 /* ── 추천 결과 확정/재추천 ─────────────────────────────────────────
    추천은 곧바로 여행로그에 저장하지 않는다. 사용자가 [이대로 여행하기]를
    눌러 마음에 든다고 확인했을 때만 기록으로 남긴다.                    */
-let _lastRecommendKind = null;   // 'random' | 'weather'
+let _lastRecommendKind = null;   // 'random' | 'weather' | 'product' | 'barrier'
 
 function showRecommendActions(kind) {
     _lastRecommendKind = kind;
@@ -24,137 +24,252 @@ function retryRecommendation() {
     else                                       generateRandomSchedule();
 }
 
-/* ── ♿ 무장애 코스 추천 ────────────────────────────────────────────
-   휠체어·유모차로 갈 수 있다고 등록된 곳만 골라 코스를 짠다.
-   여로가 5060 세대·유아 동반 가족을 위한 앱인 만큼 가장 중요한 추천이다. */
-async function generateBarrierFreeSchedule() {
-    const box=document.getElementById('schedule-timeline-box');
-    box.innerHTML=`<div style="text-align:center;padding:32px;color:var(--yeoro-muted);">♿ 무장애 코스를 짜는 중...</div>`;
+/* ── 추천 화면 공통 ────────────────────────────────────────────── */
+function setScheduleBanner(html) {
+    const banner = document.getElementById('weather-banner');
+    if (!banner) return;
+    banner.innerHTML = html || '';
+    banner.classList.toggle('hidden', !html);
+}
+function scheduleMessage(text) {
+    const box = document.getElementById('schedule-timeline-box');
+    box.innerHTML = `<p class="text-center py-4 small m-0" style="color:var(--yeoro-muted);">${text}</p>`;
+}
+
+/* 추천은 받아오는 동안 다른 추천을 또 누를 수 있다.
+   늦게 끝난 앞선 추천이 화면을 덮어쓰지 않도록 번호를 매긴다. */
+let _courseSeq = 0;
+function beginCourse(text) {
+    const seq = ++_courseSeq;
     changeScreen('schedule');
     hideRecommendActions();
-
-    const [spots, food] = await Promise.all([
-        getPlaces('관광명소', { withDrive:false }),
-        getPlaces('먹거리',   { withDrive:false }),
-    ]);
-    const barrierFree = spots.filter(p => p.barrierFree);
-
-    if (!barrierFree.length) {
-        box.innerHTML = `<p class="text-center py-4 small m-0" style="color:var(--yeoro-muted);">
-            무장애 정보가 등록된 장소를 찾지 못했어요.</p>`;
-        return;
-    }
-
-    const pick = (pool, n) => {
-        const rest=[...pool], out=[];
-        while (rest.length && out.length < n)
-            out.push(rest.splice(Math.floor(Math.random()*rest.length), 1)[0]);
-        return out;
-    };
-    cart = [...pick(barrierFree, 3), ...pick(food, 1)].filter(Boolean);
+    setScheduleBanner('');
+    document.getElementById('schedule-timeline-box').innerHTML =
+        `<div style="text-align:center;padding:32px;color:var(--yeoro-muted);">${text}</div>`;
+    return seq;
+}
+/* 완성된 코스를 화면에 올리고, 구간 이동시간을 길찾기 값으로 바꿔 다시 그린다 */
+async function presentCourse(course, seq) {
+    if (seq !== _courseSeq) return false;
+    currentCourse = course;
+    cart = course.days.flatMap(d => d.items.map(it => it.place));
     syncCartBadge();
-    await recalculateAndSortRoute();
+    renderCourse(course);
+    loadCourseLegs(course)
+        .then(() => { if (currentCourse === course) renderCourse(course); })
+        .catch(() => {});
+    return true;
+}
 
-    const banner = document.getElementById('weather-banner');
-    if (banner) {
-        banner.innerHTML = `♿ <b>무장애 코스</b><br>
-            <span style="font-size:.9em;">휠체어·유모차로 갈 수 있다고 등록된 곳만 골랐어요.
-            자세한 시설은 관광명소 목록에서 확인할 수 있어요.</span>`;
-        banner.classList.remove('hidden');
-    }
+/* ── ♿ 무장애 코스 추천 ────────────────────────────────────────────
+   휠체어·유모차로 들어갈 수 있다고 확인된 곳만으로 하루 코스를 짠다.
+   관광지뿐 아니라 식당·카페도 무장애 정보가 있는 곳에서만 고른다.
+   여로가 5060 세대·유아 동반 가족을 위한 앱인 만큼 가장 중요한 추천이다. */
+async function generateBarrierFreeSchedule() {
+    const seq = beginCourse('♿ 무장애 코스를 짜는 중...');
+    const { spots, foods } = await loadCoursePlaces();
+    if (seq !== _courseSeq) return;
+
+    /* 접근이 어렵다고 적힌 곳은 뺀다. 그러고도 관광지가 세 곳이 안 되면
+       어려운 곳을 후보에 되돌리고, 화면에서 주의 문구를 붙인다. */
+    const ready = isBarrierFreeReady;
+    let barrierSpots = spots.filter(p => ready(p) && isCourseSpot(p));
+    if (barrierSpots.length < 3) barrierSpots = spots.filter(p => p.barrierFree && isCourseSpot(p));
+    const lists = {
+        spot:  barrierSpots,
+        night: barrierSpots,
+        meal:  foods.filter(p => ready(p) && isMealPlace(p)),
+        cafe:  foods.filter(p => ready(p) && placeKind(p) === 'cafe'),
+    };
+    if (!lists.spot.length) { scheduleMessage('무장애 정보가 등록된 장소를 찾지 못했어요.'); return; }
+
+    const clock = planClock();
+    const slots = buildDaySlots(clock.first, clock.date).map(s => ({ ...s, day: 0, date: clock.date }));
+    const course = await designCourse('barrier', slots, lists, { offset: clock.offset });
+    if (seq !== _courseSeq) return;
+    if (!course) { scheduleMessage('무장애 정보가 등록된 장소를 찾지 못했어요.'); return; }
+
+    await presentCourse(course, seq);
+    setScheduleBanner(`♿ <b>무장애 코스</b><br>
+        <span style="font-size:.9em;">관광지와 식당 모두 휠체어·유모차로 갈 수 있다고 등록된 곳만 골랐어요.
+        접근이 어렵다고 안내된 곳은 뺐어요.</span>`);
     showRecommendActions('barrier');
 }
 
-/* ── 일정·동선 ────────────────────────────────────────────────── */
+/* ── 🎲 랜덤 코스 ──────────────────────────────────────────────────
+   축제는 기간이 정해져 있어 아무 날에나 갈 수 없으므로 추천에서 제외한다. */
 async function generateRandomSchedule() {
-    const box=document.getElementById('schedule-timeline-box');
-    box.innerHTML=`<div style="text-align:center;padding:32px;color:var(--yeoro-muted);">🎲 일정 생성 중...</div>`;
-    changeScreen('schedule');
-    cart=[];
-    /* 축제는 기간이 정해져 있어 아무 날에나 갈 수 없으므로 추천에서 제외한다.
-       일정에 담긴 장소의 소요시간은 recalculateAndSortRoute에서 계산하므로
-       여기서는 목록만 받아온다. */
-    const [spots, food] = await Promise.all([
-        getPlaces('관광명소', { withDrive:false }),
-        getPlaces('먹거리',   { withDrive:false }),
-    ]);
-    const pick = (pool, n) => {
-        const rest = [...pool];
-        const out = [];
-        while (rest.length && out.length < n)
-            out.push(rest.splice(Math.floor(Math.random()*rest.length), 1)[0]);
-        return out;
-    };
-    cart.push(...pick(spots, 2), ...pick(food, 1));
-    syncCartBadge();
-    await recalculateAndSortRoute();
+    const seq = beginCourse('🎲 일정 생성 중...');
+    const { spots, foods } = await loadCoursePlaces();
+    if (seq !== _courseSeq) return;
+
+    const clock = planClock();
+    const slots = buildDaySlots(clock.first, clock.date).map(s => ({ ...s, day: 0, date: clock.date }));
+    const spotList = spots.filter(isCourseSpot);
+    const course = await designCourse('random', slots, {
+        spot: spotList, night: spotList,
+        meal: foods.filter(isMealPlace),
+        cafe: foods.filter(p => placeKind(p) === 'cafe'),
+    }, { offset: clock.offset });
+    if (seq !== _courseSeq) return;
+    if (!course) { scheduleMessage('추천할 장소를 찾지 못했어요.'); return; }
+
+    await presentCourse(course, seq);
     showRecommendActions('random');   // [이대로 여행하기 / 다시 추천] 노출
 }
-/* 맞춤형 여행상품처럼 '짜여진 순서'가 의미 있는 코스는 정렬하지 않고 그대로 보여준다
-   (관광지 → 식사 → 카페 → 관광지 순서가 흐트러지면 코스의 뜻이 사라진다) */
-async function recalculateAndSortRouteInOrder() {
-    return recalculateAndSortRoute({ keepOrder: true });
+
+/* ── 직접 담은 일정 ────────────────────────────────────────────────
+   장바구니에 담은 곳을 이동이 짧고 식사 때에 맞는 순서로 다시 놓는다.
+   좌표가 없는 곳은 거리를 잴 수 없어 맨 뒤에 둔다. */
+async function recalculateAndSortRoute() {
+    if (!cart.length) return;
+    const seq = ++_courseSeq;
+    setScheduleBanner('');
+    const placed = cart.filter(p => p.lat && p.lng), unplaced = cart.filter(p => !(p.lat && p.lng));
+    const build = () => {
+        const needed = cart.reduce((a, p) => a + stayMinutes(p, cachedTourIntro(p)) + 15, 0);
+        const clock = planClock(needed);
+        const ordered = placed.length ? orderFreely(placed, clock.first, clock.date) : [];
+        const places = [...ordered, ...unplaced];
+        const slots = places.map((p, i) => ({ type: placeKind(p), at: i ? null : clock.first, day: 0, date: clock.date }));
+        return makeCourse('cart', places, slots, { offset: clock.offset });
+    };
+    await presentCourse(build(), seq);
+
+    /* 쉬는 날 안내는 받아 오는 대로 덧붙인다 (순서는 바꾸지 않는다) */
+    const course = currentCourse;
+    loadTourIntros(cart).then(() => {
+        if (currentCourse !== course) return;
+        applyTimetable(course);
+        renderCourse(course);
+    }).catch(() => {});
 }
 
-async function recalculateAndSortRoute(options = {}) {
-    if(!cart.length) return;
-    cart.forEach(item=>{item._dist=(item.lat&&item.lng)
-        ?haversine(userLoc.lat,userLoc.lng,item.lat,item.lng):null;});
-    if (!options.keepOrder) {
-        const sortKey = p => p._driveMin!=null ? p._driveMin
-                           : p._dist!=null     ? p._dist*3 : Infinity;
-        cart.sort((a,b)=>sortKey(a)-sortKey(b));
-    }
+/* ── 일정 그리기 ───────────────────────────────────────────────── */
+function chipHtml(icon, text, cls = '') {
+    return `<span class="reason-chip ${cls}">${icon} ${esc(text)}</span>`;
+}
+/* 장소 이름 옆 표시 — 무장애 / 주의 / 일반을 구분한다 */
+function accessTag(place) {
+    const kind = placeKind(place);
+    if (kind === 'med' || kind === 'fest') return '';
+    const { level } = accessInfo(place);
+    if (level === 'hard') return '<span class="bf-tag warn">⚠️ 접근 주의</span>';
+    if (place.barrierFree) return '<span class="bf-tag">♿ 무장애</span>';
+    return '<span class="bf-tag plain">일반</span>';
+}
+function legText(leg) {
+    const about = leg.src === 'est' ? '예상 ' : '약 ';
+    return leg.km ? `${about}${leg.min}분 (${leg.km}km)` : `${about}${leg.min}분`;
+}
 
-    /* 즉시 렌더 — 실도로 값이 이미 있으면 바로, 없으면 직선거리로 먼저 보여준다 */
-    const box=document.getElementById('schedule-timeline-box');
-    box.innerHTML='';
-    const routePlaces = cart.filter(item => item.lat && item.lng);
-    if (routePlaces.length >= 2) {
-        const routeNames = routePlaces.slice(0, 6).map(item => esc(item.name)).join(' → ');
-        const routeSummary = document.createElement('div');
-        routeSummary.style.cssText = 'margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--yeoro-border);';
-        routeSummary.innerHTML = `
-            <button class="btn w-100 fw-bold rounded-3 schedule-route-all-btn"
-                style="background:#FEE500;color:#191919;border:none;padding:10px 12px;font-size:.9em;">🚗 전체 경로 길찾기</button>
-            <div style="font-size:.76em;color:var(--yeoro-muted);line-height:1.45;margin-top:8px;">
-                내 위치 → ${routeNames}${routePlaces.length > 6 ? ' 외' : ''}
-            </div>`;
-        routeSummary.querySelector('.schedule-route-all-btn')
-            ?.addEventListener('click', () => openKakaoRouteForPlaces(cart));
-        box.appendChild(routeSummary);
-    }
-    cart.forEach(item=>{
-        const node=document.createElement('div'); node.className='timeline-node';
-        node.dataset.pid = item.id;   // 백그라운드 실도로 갱신 시 라벨 찾기용
-        /* 좌표가 없는 장소(관광공사 데이터에 미등록·오류)는 길찾기 대신 안내를 보여준다 */
-        const routeBtn = (item.lat && item.lng)
-            ? `<button class="btn btn-sm mt-2 px-3 fw-bold rounded-3 timeline-route-btn"
-                   style="font-size:.78em;background:#FEE500;color:#191919;border:none;">🚗 길찾기</button>`
-            : `<div class="mt-2" style="font-size:.75em;color:var(--yeoro-muted);">위치 정보가 없어 길찾기를 지원하지 않아요</div>`;
-        const distLabel = item._driveMin!=null ? `🚗 약 ${item._driveMin}분 (${item._driveKm}km) · `
-                        : item._dist!=null     ? `직선거리 ${item._dist}km · ` : '';
-        node.innerHTML=`
-            <div class="timeline-title">${esc(item.name)}</div>
-            <div class="timeline-sub">${distLabel}${esc(item.category)}</div>
-            ${routeBtn}`;
-        node.querySelector('.timeline-route-btn')
-            ?.addEventListener('click', () => openKakaoRoute(item.name, item.lat, item.lng));
-        box.appendChild(node);
+function renderCourse(course) {
+    const box = document.getElementById('schedule-timeline-box');
+    box.innerHTML = '';
+    const all = course.days.flatMap(d => d.items);
+    const single = course.days.length === 1;
+
+    /* 맨 위 요약 — 언제부터 언제까지, 이동은 모두 몇 분인지 */
+    const head = document.createElement('div');
+    head.className = 'course-head';
+    const when = ['오늘', '내일'][course.offset] || '';
+    head.innerHTML = `
+        <div class="course-when">📅 ${single
+            ? `${when} ${dateLabel(course.days[0].date)} · ${hmLabel(course.days[0].items[0].arrive)} ~ ${hmLabel(course.days[0].end)}`
+            : `${dateLabel(course.days[0].date)} ~ ${dateLabel(course.days[course.days.length - 1].date)}`}</div>
+        <div class="course-total">🚗 총 이동시간 <b>${course.estimated ? '예상' : '약'} ${durationLabel(course.totalMin)}</b>
+            (${course.totalKm}km) · ${all.length}곳</div>
+        ${course.offset ? '<div class="course-note">지금 출발하면 다 둘러보기 어려워 내일 일정으로 짰어요.</div>' : ''}
+        ${(course.notes || []).map(n => `<div class="course-note">${n}</div>`).join('')}
+        ${(course.skipped || []).slice(0, 3).map(s =>
+            `<div class="course-note">🗓️ ${esc(s.name)}: ${esc(s.why)} — 다른 곳으로 바꿨어요.</div>`).join('')}`;
+    box.appendChild(head);
+
+    let no = 0;
+    course.days.forEach((day, di) => {
+        if (!single) {
+            const title = document.createElement('div');
+            title.className = 'course-day';
+            title.textContent = `${di + 1}일차 · ${dateLabel(day.date)} · ${hmLabel(day.items[0].arrive)} ~ ${hmLabel(day.end)}`;
+            box.appendChild(title);
+        }
+        /* 하루치 경로를 카카오맵으로 — 카카오맵은 한 번에 6곳까지 받는다 */
+        const routePlaces = day.items.map(it => it.place).filter(p => p.lat && p.lng);
+        if (routePlaces.length >= 2) {
+            const names = routePlaces.slice(0, 6).map(p => esc(p.name)).join(' → ');
+            const summary = document.createElement('div');
+            summary.className = 'course-route';
+            summary.innerHTML = `
+                <button class="btn w-100 fw-bold rounded-3 schedule-route-all-btn"
+                    style="background:#FEE500;color:#191919;border:none;padding:10px 12px;font-size:.9em;">🚗 ${single ? '' : `${di + 1}일차 `}전체 경로 길찾기</button>
+                <div class="course-route-names">내 위치 → ${names}${routePlaces.length > 6 ? ' 외' : ''}</div>`;
+            summary.querySelector('.schedule-route-all-btn')
+                .addEventListener('click', () => openKakaoRouteForPlaces(routePlaces));
+            box.appendChild(summary);
+        }
+
+        day.items.forEach((it, i) => {
+            const p = it.place;
+            no++;
+            if (it.leg) {
+                const leg = document.createElement('div');
+                leg.className = 'timeline-leg';
+                const from = i === 0 ? (di === 0 ? '내 위치에서' : '1일차 마지막 장소에서') : '다음 장소까지';
+                leg.textContent = `🚗 ${from} ${legText(it.leg)}`
+                    + (i === 0 && di === 0 ? ` · ${hmLabel(day.depart)} 출발` : '');
+                box.appendChild(leg);
+            }
+            const node = document.createElement('div');
+            node.className = 'timeline-node';
+            node.dataset.pid = p.id;
+            const access = accessInfo(p);
+            const rest = restroomInfo(p);
+            const showRest = it.kind !== 'med';
+            const intro = cachedTourIntro(p);
+            node.innerHTML = `
+                <div class="timeline-time">${hmLabel(it.arrive)} 도착 <span>· 약 ${durationLabel(it.stay)} 머물기</span></div>
+                <div class="timeline-title">${esc(p.name)} ${accessTag(p)}</div>
+                <div class="timeline-sub">${esc(p.category)}${it.kind === 'cafe' ? ' · 카페' : ''}</div>
+                <div class="reason-chips">
+                    ${reasonChips(it, course, day.date).map(c => chipHtml(c[0], c[1])).join('')}
+                    ${showRest ? chipHtml('🚻', rest.text, rest.state === 'yes' ? '' : 'muted') : ''}
+                </div>
+                ${it.closed ? `<div class="timeline-warn">🗓️ ${esc(it.closed)} — 다른 날이나 다른 곳을 골라 주세요.</div>` : ''}
+                ${access.note ? `<div class="timeline-warn">⚠️ ${esc(access.note)}</div>` : ''}
+                ${course.weatherMode === 'snow' ? '<div class="timeline-warn">⚠️ 눈길 미끄럼 주의 — 자동차 경로 이용 권장</div>' : ''}
+                ${intro && intro.rest ? `<div class="timeline-rest">쉬는 날: ${esc(intro.rest.split('\n')[0].slice(0, 60))}</div>` : ''}
+                <div class="timeline-btns">
+                    ${(p.lat && p.lng)
+                        ? '<button class="btn btn-sm px-3 fw-bold rounded-3 timeline-route-btn">🚗 길찾기</button>'
+                        : '<span class="timeline-rest">위치 정보가 없어 길찾기를 지원하지 않아요</span>'}
+                    <button class="btn btn-sm px-3 fw-bold rounded-3 timeline-info-btn">ℹ️ 정보</button>
+                </div>`;
+            /* 앞 장소에서 이 장소까지의 길을 연다 — 위에 적힌 이동시간과 같은 구간 */
+            node.querySelector('.timeline-route-btn')
+                ?.addEventListener('click', () => openKakaoRoute(p.name, p.lat, p.lng, i === 0 ? null : it.from));
+            node.querySelector('.timeline-info-btn').addEventListener('click', () => openPlaceInfo(p));
+            box.appendChild(node);
+
+            const next = day.items[i + 1];
+            if (next && next.slack >= 10) {
+                const slack = document.createElement('div');
+                slack.className = 'timeline-leg';
+                slack.textContent = `☕ 식사 전 여유 시간 약 ${durationLabel(next.slack)}${next.slack >= 40 ? ' — 근처 카페에서 쉬어 가도 좋아요' : ''}`;
+                box.appendChild(slack);
+            }
+        });
+        if (day.end > HM(22)) {
+            const late = document.createElement('div');
+            late.className = 'course-note';
+            late.textContent = '⏰ 하루에 다 돌기에는 빠듯해요. 몇 곳을 줄이는 편이 좋아요.';
+            box.appendChild(late);
+        }
     });
 
-    /* 실도로 값이 빠진 항목은 백그라운드로 채우고, 노드 재생성 없이 라벨만 교체
-       (눈길 경고 등 나중에 덧붙는 안내가 지워지지 않도록) */
-    if (cart.some(item=>item.lat&&item.lng&&item._driveMin==null)) {
-        fetchDrivingInfo(cart).then(()=>{
-            cart.forEach(item=>{
-                if (item._driveMin==null) return;
-                const sub = document.querySelector(
-                    `#schedule-timeline-box .timeline-node[data-pid="${CSS.escape(item.id)}"] .timeline-sub`);
-                if (sub) sub.textContent = `🚗 약 ${item._driveMin}분 (${item._driveKm}km) · ${item.category}`;
-            });
-        }).catch(()=>{});
-    }
+    const foot = document.createElement('div');
+    foot.className = 'course-foot';
+    foot.textContent = '이동시간은 지금 교통 기준 자동차 시간이에요. 머무는 시간은 권장값이라 편하게 조절하세요.';
+    box.appendChild(foot);
 }
 
 /* ── 앱 내부 카카오맵 길찾기 ─────────────────────────────────────
@@ -186,9 +301,10 @@ function kakaoRoutePoint(name, lat, lng, fallback='도착지') {
 /* 카카오맵 공식 길찾기 링크 — 출발지(내 위치)와 도착지가 자동 입력된 채
    실제 도로 경로·소요시간 안내 화면이 열린다.
    패턴: https://map.kakao.com/link/from/이름,위도,경도/to/이름,위도,경도 */
-function kakaoRouteUrl(name, lat, lng) {
+function kakaoRouteUrl(name, lat, lng, from) {
+    const start = from && from.lat && from.lng ? from : { name: '내 위치', ...userLoc };
     return 'https://map.kakao.com/link/from/' +
-        kakaoRoutePoint('내 위치', userLoc.lat, userLoc.lng, '내 위치') +
+        kakaoRoutePoint(start.name, start.lat, start.lng, '내 위치') +
         `/to/${kakaoRoutePoint(name, lat, lng)}`;
 }
 
@@ -212,10 +328,11 @@ function kakaoRouteUrlForPlaces(places) {
 }
 
 /* 길찾기 버튼 → 카카오맵 길찾기로 바로 연결.
+   from을 주면 그 장소에서, 안 주면 내 위치에서 출발한다.
    (앱 안 미리보기 지도는 showInAppRoutePreview로 유지 — 필요 시 재사용) */
-function openKakaoRoute(name, lat, lng) {
+function openKakaoRoute(name, lat, lng, from) {
     if (!lat || !lng) { showToast('이 장소는 좌표 정보가 없어 길찾기를 열 수 없어요', 'error'); return; }
-    const url = kakaoRouteUrl(name, lat, lng);
+    const url = kakaoRouteUrl(name, lat, lng, from);
     /* 앱은 네이티브 브라우저 탭으로, 웹은 새 탭으로 (openExternal이 알아서 구분) */
     openExternal(url);
 }

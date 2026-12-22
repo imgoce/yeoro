@@ -113,6 +113,7 @@ function mapTourItem(it) {
         ...sejongCoord(it.mapy, it.mapx),
         desc:  tourCatLabel(it),
         lcls:  String(it.lclsSystm3||''),   // 새 분류코드 — 쇼핑에서 시장만 고를 때 쓴다
+        ctype: String(it.contenttypeid||''),   // 관광타입 — 이용시간·쉬는 날(detailIntro2) 조회에 필요
         tel:   it.tel||'',
         /* 관광공사 사진 주소는 http로 오는데, 안드로이드 앱은 보안 정책상
            http 이미지를 막아 사진이 안 보인다. https로 바꿔서 넘긴다. */
@@ -305,31 +306,32 @@ async function fetchBarrierFreeDetail(contentId, attempt = 0) {
 }
 
 /* 세종시 무장애 장소 전체 → { contentId: {시설정보} }
-   장소마다 상세를 한 번씩 불러야 해서 25번쯤 호출이 나간다. 자주 바뀌는
-   정보가 아니므로 하루 동안 저장해 두고 다시 쓴다 — 앱을 켤 때마다
+   장소마다 상세를 한 번씩 불러야 해서 70번쯤 호출이 나간다. 자주 바뀌는
+   정보가 아니므로 저장해 두고 다시 쓴다 — 앱을 켤 때마다
    같은 요청을 반복하면 공공데이터포털이 429(요청 과다)로 막는다. */
-const BARRIER_FREE_CACHE_KEY = 'yeoro_barrierfree_v1';
-const BARRIER_FREE_TTL = 24 * 60 * 60 * 1000;   // 하루
+const BARRIER_FREE_CACHE_KEY = 'yeoro_barrierfree_v2';
+const BARRIER_FREE_TTL = 24 * 60 * 60 * 1000;   // 하루 — 일부만 받았을 때
+const BARRIER_FREE_FULL_DAYS = 7;               // 다 받았으면 일주일 — 자주 바뀌지 않고, 호출 한도도 아낀다
 
 function loadBarrierFreeFromStorage() {
     try {
         const raw = localStorage.getItem(BARRIER_FREE_CACHE_KEY);
         if (!raw) return null;
-        const { ts, map } = JSON.parse(raw);
-        if (Date.now() - ts > BARRIER_FREE_TTL) return null;
+        const { ts, map, full } = JSON.parse(raw);
+        if (Date.now() - ts > BARRIER_FREE_TTL * (full ? BARRIER_FREE_FULL_DAYS : 1)) return null;
         return map;
     } catch (e) { return null; }
 }
-function saveBarrierFreeToStorage(map) {
+function saveBarrierFreeToStorage(map, full) {
     try {
-        localStorage.setItem(BARRIER_FREE_CACHE_KEY, JSON.stringify({ ts: Date.now(), map }));
+        localStorage.setItem(BARRIER_FREE_CACHE_KEY, JSON.stringify({ ts: Date.now(), map, full }));
     } catch (e) { /* 저장공간 부족 — 캐시는 없어도 동작 */ }
 }
 
 let _barrierFreeCache = null;
 
 /* 목록 화면에서 부르는 창구.
-   ⚠️ 절대 오래 걸리면 안 된다. 상세 조회는 25번이나 나가고 한도(429)에
+   ⚠️ 절대 오래 걸리면 안 된다. 상세 조회는 70번이나 나가고 한도(429)에
    걸리면 재시도까지 겹쳐 20초 넘게 걸린다. 예전에는 이걸 기다리느라
    관광명소 목록이 통째로 늦게 떴다.
    그래서 화면에는 이미 가지고 있는 자료(저장분 → 내장 자료)를 바로 주고,
@@ -337,7 +339,10 @@ let _barrierFreeCache = null;
 async function loadBarrierFreeMap() {
     if (_barrierFreeCache) return _barrierFreeCache;
     const stored = loadBarrierFreeFromStorage();
-    if (stored && Object.keys(stored).length) { _barrierFreeCache = stored; return stored; }
+    if (stored && Object.keys(stored).length) {
+        _barrierFreeCache = { ...barrierFreeFallback(), ...stored };
+        return _barrierFreeCache;
+    }
 
     refreshBarrierFreeInBackground();   // 기다리지 않는다
     return barrierFreeFallback();
@@ -387,9 +392,11 @@ async function fetchBarrierFreeMapFromApi() {
         console.warn('[무장애] 상세 API를 받지 못했습니다 (내장 자료로 표시 중)');
         return null;
     }
-    _barrierFreeCache = map;
-    saveBarrierFreeToStorage(map);
-    console.info(`[무장애] ${Object.keys(map).length}곳 시설정보 수신 (다음 실행부터 반영)`);
+    /* 일부만 받았을 수 있으므로 내장 자료 위에 덮어쓴다 (받은 것이 우선) */
+    _barrierFreeCache = { ...barrierFreeFallback(), ...map };
+    saveBarrierFreeToStorage(map, Object.keys(map).length >= list.length * 0.8);
+    console.info(`[무장애] ${list.length}곳 중 ${Object.keys(map).length}곳 시설정보 수신`);
+    applyBarrierFreeToLists(_barrierFreeCache);     // 이미 띄운 목록에도 바로 붙인다
     return map;
 }
 
@@ -405,7 +412,7 @@ function barrierFreeFallback() {
             _barrierFreeFallbackIndex[normalizePlaceName(name)] = BARRIER_FREE_SNAPSHOT[name];
         });
     }
-    _barrierFreeCache = _barrierFreeFallbackIndex;
+    if (!_barrierFreeCache) _barrierFreeCache = _barrierFreeFallbackIndex;
     return _barrierFreeFallbackIndex;
 }
 
@@ -501,32 +508,60 @@ function applyDriveSummary(place, meters, seconds) {
 }
 
 /* 카카오 단일 길찾기 — 길찾기 버튼이 여는 카카오맵 화면과 같은 기준으로 계산한다.
-   거리 제한이 없어 먼 장소도 그대로 처리된다. */
-async function fetchKakaoDriveSingle(place, attempt = 0) {
+   거리 제한이 없어 먼 장소도 그대로 처리된다. { meters, seconds } 또는 null */
+async function kakaoDirections(from, to, attempt = 0) {
     const url = 'https://apis-navi.kakaomobility.com/v1/directions?' +
         new URLSearchParams({
-            origin: `${userLoc.lng},${userLoc.lat}`,
-            destination: `${place.lng},${place.lat}`,
+            origin: `${from.lng},${from.lat}`,
+            destination: `${to.lng},${to.lat}`,
         });
     await naviPace();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), API_CONFIG.HTTP_TIMEOUT);
     try {
         const res  = await fetch(url, {
             headers: { Authorization: 'KakaoAK ' + API_CONFIG.KAKAO_NAVI_KEY },
+            signal: controller.signal,
         });
         const json = await res.json();
 
         /* 호출이 몰려 거절당하면(code -10) 잠시 쉬었다 한 번 더 시도 */
         if (json?.code === -10 && attempt < 2) {
             await new Promise(r => setTimeout(r, KAKAO_NAVI_RETRY_MS * (attempt + 1)));
-            return fetchKakaoDriveSingle(place, attempt + 1);
+            return kakaoDirections(from, to, attempt + 1);
         }
         const route = json?.routes?.[0];
+        /* 104 = 출발지와 도착지가 너무 가까움(5m 이내) — 걸어서 바로 가는 거리 */
+        if (route?.result_code === 104) return { meters: 0, seconds: 60 };
         if (route?.result_code === 0 && route.summary) {
-            applyDriveSummary(place, route.summary.distance, route.summary.duration);
+            return { meters: route.summary.distance, seconds: route.summary.duration };
         }
     } catch (e) {
         /* 네트워크 오류 등 — 값이 없으면 직선거리로 표시된다 */
+    } finally {
+        clearTimeout(timer);
     }
+    return null;
+}
+
+async function fetchKakaoDriveSingle(place) {
+    const got = await kakaoDirections(userLoc, place);
+    if (got) applyDriveSummary(place, got.meters, got.seconds);
+}
+
+/* 일정 화면의 "이전 장소 → 다음 장소" 한 구간. 카카오 → OSRM 순으로 묻고,
+   둘 다 안 되면 null (화면에는 어림값이 '예상'으로 남는다). */
+async function fetchRouteLeg(from, to) {
+    let got = API_CONFIG.KAKAO_NAVI_KEY ? await kakaoDirections(from, to) : null;
+    let src = 'navi';
+    if (!got) {
+        const json = await safeFetch('https://router.project-osrm.org/route/v1/driving/' +
+            `${from.lng},${from.lat};${to.lng},${to.lat}?overview=false`);
+        const route = json?.code === 'Ok' ? json.routes?.[0] : null;
+        if (route) { got = { meters: route.distance, seconds: route.duration }; src = 'osrm'; }
+    }
+    if (!got) return null;
+    return { min: Math.max(1, Math.round(got.seconds / 60)), km: Math.round(got.meters / 100) / 10, src };
 }
 
 /* 대체 수단: 카카오를 못 쓸 때만 사용 (값이 카카오맵과 다를 수 있음) */
@@ -613,6 +648,150 @@ async function callKakaoCategory(code, size=15, page=1) {
     })).filter(p=>p.name);
 }
 
+/* ── 관광공사 상세 정보 (KorService2) ───────────────────────────────
+   detailIntro2  : 이용시간·쉬는 날·주차·유모차 대여, 음식점은 영업시간·대표메뉴·어린이 놀이방
+   detailCommon2 : 소개글·홈페이지 (contentId 외의 값을 보내면 오류가 난다)
+   detailInfo2   : 화장실·입장료 등 이용안내
+   소개정보는 [정보] 창뿐 아니라 코스를 짤 때도 쓴다 — 쉬는 날인 곳을 빼기 위해서다.
+   같은 곳을 되풀이해 묻지 않도록 3일 동안 저장해 둔다.
+   ────────────────────────────────────────────────────────────────*/
+const TOUR_DETAIL_KEY = 'yeoro_tourdetail_v1';
+const TOUR_DETAIL_TTL = 3 * 24 * 60 * 60 * 1000;
+const TOUR_DETAIL_MAX = 150;
+let _tourDetail = null;            // { 콘텐츠ID: { ts, intro, common } }
+
+function tourDetailStore() {
+    if (_tourDetail) return _tourDetail;
+    try { _tourDetail = JSON.parse(localStorage.getItem(TOUR_DETAIL_KEY) || '{}') || {}; }
+    catch (e) { _tourDetail = {}; }
+    Object.keys(_tourDetail).forEach(id => {
+        if (Date.now() - _tourDetail[id].ts > TOUR_DETAIL_TTL) delete _tourDetail[id];
+    });
+    return _tourDetail;
+}
+function saveTourDetail(id, patch) {
+    const store = tourDetailStore();
+    store[id] = { ...store[id], ...patch, ts: Date.now() };
+    const ids = Object.keys(store);
+    if (ids.length > TOUR_DETAIL_MAX) {
+        ids.sort((a, b) => store[a].ts - store[b].ts).slice(0, ids.length - TOUR_DETAIL_MAX)
+           .forEach(k => delete store[k]);
+    }
+    try { localStorage.setItem(TOUR_DETAIL_KEY, JSON.stringify(store)); }
+    catch (e) { /* 저장공간 부족 — 이번 실행 동안은 메모리에 남는다 */ }
+}
+
+/* 관광공사 장소인지, 어떤 타입인지 */
+function tourContentId(place) {
+    const m = String(place.id || '').match(/^tour-(\d+)$/);
+    return m ? m[1] : null;
+}
+function tourContentType(place) {
+    if (place.ctype) return place.ctype;
+    const l = place.lcls || '';
+    return /^FD/.test(l) ? '39' : /^EV/.test(l) ? '15' : /^VE(06|07|09|12)/.test(l) ? '14'
+         : /^(LS|AC05)/.test(l) ? '28' : /^SH/.test(l) ? '38' : '12';
+}
+
+/* 관광공사 글에는 <br>·&nbsp; 같은 표시가 섞여 온다 → 순수한 글로 바꾼다 */
+function plainText(html) {
+    const s = String(html ?? '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+    return s.split('\n').map(x => x.trim()).filter(Boolean).join('\n');
+}
+
+function tourDetailUrl(op, params) {
+    return `https://apis.data.go.kr/B551011/KorService2/${op}?` + new URLSearchParams({
+        serviceKey: API_CONFIG.DATA_GO_KR_KEY, MobileOS: 'ETC', MobileApp: 'Yero', _type: 'json', ...params,
+    });
+}
+
+/* 타입마다 항목 이름이 달라서(usetime / usetimeculture / opentimefood …) 한 가지로 맞춘다 */
+function normalizeIntro(it) {
+    const pick = (...keys) => {
+        for (const k of keys) { const v = plainText(it[k]); if (v) return v; }
+        return '';
+    };
+    const out = {
+        hours:    pick('usetime', 'usetimeculture', 'usetimeleports', 'opentime', 'opentimefood', 'playtime'),
+        rest:     pick('restdate', 'restdateculture', 'restdateleports', 'restdateshopping', 'restdatefood'),
+        parking:  pick('parking', 'parkingculture', 'parkingleports', 'parkingshopping', 'parkingfood'),
+        parkingFee: pick('parkingfee', 'parkingfeeleports'),
+        fee:      pick('usefee', 'usefeeleports', 'usetimefestival'),
+        stroller: pick('chkbabycarriage', 'chkbabycarriageculture', 'chkbabycarriageleports', 'chkbabycarriageshopping'),
+        spend:    pick('spendtime', 'spendtimefestival'),
+        firstMenu: pick('firstmenu'),
+        menu:     pick('treatmenu'),
+        packing:  pick('packing'),
+        reserve:  pick('reservationfood', 'reservation'),
+        contact:  pick('infocenter', 'infocenterculture', 'infocenterleports', 'infocentershopping', 'infocenterfood', 'sponsor1tel'),
+        guide:    pick('expguide', 'program', 'shopguide'),
+        eventPlace: pick('eventplace'),
+        fairday:  pick('fairday'),
+        restroom: pick('restroom'),
+    };
+    if (/^(1|있음|가능|y)/i.test(pick('kidsfacility'))) out.kids = '있음';
+    Object.keys(out).forEach(k => { if (!out[k]) delete out[k]; });
+    return out;
+}
+
+/* 이미 받아 둔 소개정보 (없으면 null) */
+function cachedTourIntro(place) {
+    const id = tourContentId(place);
+    const hit = id && tourDetailStore()[id];
+    return hit && hit.intro ? hit.intro : null;
+}
+
+async function fetchTourIntro(place) {
+    const id = tourContentId(place);
+    if (!id || !API_CONFIG.DATA_GO_KR_KEY) return null;
+    const cached = cachedTourIntro(place);
+    if (cached) return cached;
+    const type = tourContentType(place);
+
+    /* 화장실은 이용안내(detailInfo2)에만 있다. 무장애 정보에 이미 있으면 묻지 않는다. */
+    const needRestroom = ['12', '14', '28'].includes(type) && !(place.barrierFree && place.barrierFree.restroom);
+    const [introJson, infoJson] = await Promise.all([
+        safeFetch(tourDetailUrl('detailIntro2', { contentId: id, contentTypeId: type })),
+        needRestroom ? safeFetch(tourDetailUrl('detailInfo2', { contentId: id, contentTypeId: type })) : null,
+    ]);
+    const item = extractItems(introJson)[0];
+    if (!introJson?.response?.body) return null;         // 실패 — 저장하지 않고 다음에 다시 묻는다
+    const intro = item ? normalizeIntro(item) : {};
+    extractItems(infoJson).forEach(row => {
+        const name = plainText(row.infoname).replace(/\s/g, ''), text = plainText(row.infotext);
+        if (!text) return;
+        if (/화장실/.test(name) && !/장애인/.test(name) && !intro.restroom) intro.restroom = text;
+        if (/^(입장료|관람료|이용요금|이용료)/.test(name) && !intro.fee) intro.fee = text;
+    });
+    saveTourDetail(id, { intro });
+    return intro;
+}
+
+/* 코스에 넣을 후보 몇 곳의 소개정보를 한꺼번에 받는다. 몰아 부르면 막히므로 3건씩. */
+async function loadTourIntros(places) {
+    const queue = places.filter(p => tourContentId(p) && !cachedTourIntro(p));
+    let cursor = 0;
+    const worker = async () => { while (cursor < queue.length) await fetchTourIntro(queue[cursor++]); };
+    await Promise.all(Array.from({ length: Math.min(3, queue.length) }, worker));
+}
+
+/* 소개글·홈페이지 — [정보] 창에서만 쓴다 */
+async function fetchTourCommon(place) {
+    const id = tourContentId(place);
+    if (!id || !API_CONFIG.DATA_GO_KR_KEY) return null;
+    const hit = tourDetailStore()[id];
+    if (hit && hit.common) return hit.common;
+    const json = await safeFetch(tourDetailUrl('detailCommon2', { contentId: id }));
+    const item = extractItems(json)[0];
+    if (!item) return null;
+    const link = String(item.homepage || '').match(/https?:\/\/[^\s"'<>]+/);
+    const common = { overview: plainText(item.overview), homepage: link ? link[0].replace(/&amp;/g, '&') : '', tel: plainText(item.tel) };
+    saveTourDetail(id, { common });
+    return common;
+}
+
 /* ── 장소 상세 정보 (카카오맵) ─────────────────────────────────────
    카드의 [정보] 버튼에서 쓴다. 관광공사 데이터에는 영업정보·도로명주소가
    없는 경우가 많아, 이름과 좌표로 카카오맵에서 같은 장소를 찾아 채워준다. */
@@ -688,18 +867,69 @@ async function callEmergencyApi(rows=12) {
         lng:   parseFloat(it.longitude||it.wgs84Lon)||null,
         desc:  '🚑 '+(it.dutyEmclsName||it.dutyDivName||'응급의료기관')+(it.distance?` · ${it.distance}km`:''),
         tel:   it.dutyTel1||'',
+        hpid:  it.hpid||'',              // 실시간 병상 정보와 잇는 기관번호
         source:'egen',
     })).filter(p=>p.name);
 }
 
-/* 병원정보서비스 (건강보험심사평가원) — 세종시 병·의원 목록 */
-async function callHospitalInfoApi(rows=15) {
+/* ── 응급실 실시간 병상 (국립중앙의료원 E-Gen) ─────────────────────
+   각 병원이 보고한 "지금 비어 있는 응급실 병상 수"다.
+     hvec  지금 남은 일반 병상(정원을 넘으면 음수)   hvs01 일반 병상 기준 수
+     hv28  지금 남은 소아 병상                      hvs02 소아 병상 기준 수
+     hvidate 병원이 보고한 시각    dutyTel3 응급실 직통 전화
+   분 단위로 바뀌므로 장소 목록과 따로 두고 1분만 기억한다. */
+const ER_BED_TTL = 60 * 1000;
+let _erBeds = { ts: 0, map: null };
+
+async function fetchEmergencyBeds() {
+    if (!API_CONFIG.MEDICAL_API_KEY) return null;
+    if (_erBeds.map && Date.now() - _erBeds.ts < ER_BED_TTL) return _erBeds.map;
+    const url = 'https://apis.data.go.kr/B552657/ErmctInfoInqireService/getEmrrmRltmUsefulSckbdInfoInqire?' +
+        new URLSearchParams({
+            serviceKey: API_CONFIG.MEDICAL_API_KEY,
+            STAGE1: '세종특별자치시', pageNo: 1, numOfRows: 50,
+        });
+    const items = await safeFetchXmlItems(url);
+    if (!items || !items.length) return null;
+    const num = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
+    const map = {};
+    items.forEach(it => {
+        if (!it.hpid) return;
+        map[it.hpid] = {
+            name: (it.dutyName || '').trim(),
+            beds: num(it.hvec), total: num(it.hvs01),
+            child: num(it.hv28), childTotal: num(it.hvs02),
+            tel: (it.dutyTel3 || '').trim(),
+            at: String(it.hvidate || ''),
+        };
+    });
+    _erBeds = { ts: Date.now(), map };
+    console.info(`[응급실] 실시간 병상 ${items.length}곳 수신`);
+    return map;
+}
+/* 받아 둔 병상 정보에서 이 병원 것을 찾는다 (기관번호 → 이름 순) */
+function emergencyBedOf(place) {
+    const map = _erBeds.map;
+    if (!map) return null;
+    if (place.hpid && map[place.hpid]) return map[place.hpid];
+    const id = String(place.id || '').replace(/^egen-/, '');
+    if (map[id]) return map[id];
+    if (place.source !== 'egen') return null;
+    const name = normalizePlaceName(place.name);
+    return Object.values(map).find(b => normalizePlaceName(b.name) === name) || null;
+}
+
+/* 병원정보서비스 (건강보험심사평가원) — 세종시 병·의원 목록
+   subject에 진료과목 코드를 넣으면 그 과목을 보는 곳만 받는다. */
+const HIRA_PEDIATRICS = '11';          // 진료과목코드 11 = 소아청소년과
+async function callHospitalInfoApi(rows=15, subject='') {
     if (!API_CONFIG.MEDICAL_API_KEY) return null;
     const url = 'https://apis.data.go.kr/B551182/hospInfoServicev2/getHospBasisList?' +
         new URLSearchParams({
             serviceKey: API_CONFIG.MEDICAL_API_KEY,
             sidoCd: API_CONFIG.MEDICAL_SIDO_CD,
             pageNo: 1, numOfRows: rows, _type:'json',
+            ...(subject ? { dgsbjtCd: subject } : {}),
         });
     const json = await safeFetch(url);
     if (!json) return null;
@@ -709,10 +939,26 @@ async function callHospitalInfoApi(rows=15) {
         addr:  (it.addr||'').trim(),
         lat:   parseFloat(it.YPos)||null,   // 심평원: YPos=위도, XPos=경도
         lng:   parseFloat(it.XPos)||null,
-        desc:  '🏥 '+(it.clCdNm||'병원'),
+        desc:  '🏥 '+(it.clCdNm||'병원')+(subject === HIRA_PEDIATRICS ? ' · 소아청소년과 진료' : ''),
         tel:   it.telno||'',
         source:'hira',
     })).filter(p=>p.name);
+}
+
+/* 소아청소년과를 보는 병·의원만. 심평원이 안 되면 카카오맵 검색으로 대신한다.
+   이름에 '소아'가 들어간 전문 의원을 앞에 두고, 그 안에서 가까운 순으로 보여준다. */
+async function getPediatricClinics() {
+    if (apiCache['소아청소년과']) return apiCache['소아청소년과'];
+    let list = await callHospitalInfoApi(100, HIRA_PEDIATRICS);
+    if (!list || !list.length) list = (await callKakaoKeyword('세종 소아청소년과', 15)) || [];
+    const placed = onlySejong(mergePlaceSources(list)).map(p => ({
+        ...p, category: '의료기관',
+        _dist: (p.lat && p.lng) ? haversine(userLoc.lat, userLoc.lng, p.lat, p.lng) : null,
+    }));
+    const major = p => /소아|아동|어린이/.test(p.name) ? 0 : 1;
+    placed.sort((a, b) => major(a) - major(b) || (a._dist ?? Infinity) - (b._dist ?? Infinity));
+    if (placed.length) apiCache['소아청소년과'] = placed;
+    return placed;
 }
 
 /* 카카오 키워드 검색 */

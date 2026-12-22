@@ -12,8 +12,9 @@ const PLACES_CACHE_TTL = 10 * 60 * 1000;   // 10분
    v3 — 관광공사 + 카카오맵 합치기(중복 제거) 적용
    v4 — 직접 고른 장소 목록(local-places.js) 추가
    v5 — 세종시 밖(공주·청주·대전 경계) 장소 제외
-   v6 — 관광공사 지역코드를 법정동 코드로 바꿈 (받는 장소가 크게 늘었다) */
-const PLACES_CACHE_VER = 'v6';
+   v6 — 관광공사 지역코드를 법정동 코드로 바꿈 (받는 장소가 크게 늘었다)
+   v7 — 상세 조회용 관광타입·응급실 기관번호를 함께 저장 */
+const PLACES_CACHE_VER = 'v7';
 
 function loadPlacesFromStorage(category) {
     try {
@@ -151,6 +152,15 @@ function attachBarrierFree(places, barrierFree) {
         else if (byName)        p.barrierFree = byName;
     });
     return places;
+}
+
+/* 무장애 자료가 뒤늦게 도착하면 이미 받아둔 목록에도 붙인다 (api.js가 부른다) */
+function applyBarrierFreeToLists(map) {
+    ['관광명소', '먹거리'].forEach(c => {
+        if (!apiCache[c]) return;
+        attachBarrierFree(apiCache[c], map);
+        savePlacesToStorage(c, apiCache[c]);
+    });
 }
 
 /* 화면에 이미 그려진 카드의 거리 라벨을 실도로 값으로 갱신 (재정렬은 하지 않음) */
@@ -470,80 +480,261 @@ async function renderHomeSpots() {
 }
 
 /* ── 카드 렌더링 ──────────────────────────────────────────────── */
+let _listSeq = 0;      // 늦게 도착한 이전 목록이 지금 목록을 덮어쓰지 않도록
+
 async function loadUnifiedCategory(categoryKey) {
+    const seq = ++_listSeq;
     document.querySelectorAll('.cat-tab').forEach(b=>b.classList.remove('active'));
     document.getElementById(`tab-${categoryKey}`)?.classList.add('active');
     changeScreen('api-list');
+    if (!filtersFor(categoryKey).some(f => _listFilters.has(f.key))) _listFilters.clear();
 
     const box = document.getElementById('dynamic-api-cards-injection-box');
+    renderListFilters('');
     box.innerHTML = `<div style="text-align:center;padding:48px 0;color:var(--yeoro-muted);">
         <div style="font-size:2em;margin-bottom:8px;">🔍</div>
         <div style="font-size:.85em;font-weight:600;">불러오는 중...</div>
         <div style="font-size:.75em;margin-top:4px;opacity:.7;">API 연동 중이에요</div></div>`;
 
     const places = await getPlaces(categoryKey);
+    if (seq !== _listSeq) return;
+    showPlaceList(places, categoryKey);
+}
 
-    if (!places.length) {
-        box.innerHTML=`<div style="text-align:center;padding:48px 0;color:var(--yeoro-muted);">
-            <div style="font-size:2em;margin-bottom:8px;">📭</div>
-            <div style="font-size:.85em;">표시할 장소가 없어요.</div></div>`;
-        return;
+/* ── 목록 필터 ─────────────────────────────────────────────────────
+   관광명소·먹거리·검색 결과 : ♿ 무장애 / 🍼 수유실 / 🚻 장애인 화장실 (겹쳐 고를 수 있다)
+   의료기관                 : 👶 소아청소년과 (심평원에서 그 과목만 다시 받는다) / 🚑 응급실 */
+const ACCESS_FILTERS = [
+    { key:'barrier',   label:'♿ 무장애',        test: p => isBarrierFreeReady(p) },
+    { key:'nursing',   label:'🍼 수유실',        test: p => bfHas(p.barrierFree, 'lactationroom') },
+    { key:'restroom',  label:'🚻 장애인 화장실', test: p => bfHas(p.barrierFree, 'restroom') },
+    { key:'wheelchair',label:'♿ 휠체어 대여',   test: p => bfHas(p.barrierFree, 'wheelchair') },
+    { key:'stroller',  label:'🚼 유모차 대여',   test: p => bfHas(p.barrierFree, 'stroller') },
+];
+const MEDICAL_FILTERS = [
+    { key:'pediatric', label:'👶 소아청소년과만' },
+    { key:'emergency', label:'🚑 응급실만', test: p => p.source === 'egen' },
+];
+let _listFilters = new Set();
+let _list = { places: [], category: '', query: '' };      // 지금 보고 있는 목록
+
+function filtersFor(category) {
+    if (category === '의료기관') return MEDICAL_FILTERS;
+    return ['관광명소', '먹거리', 'search'].includes(category) ? ACCESS_FILTERS : [];
+}
+
+function renderListFilters(category) {
+    const box = document.getElementById('list-filters');
+    if (!box) return;
+    const filters = filtersFor(category);
+    box.classList.toggle('hidden', !filters.length);
+    box.innerHTML = filters.map(f =>
+        `<button class="filter-chip ${_listFilters.has(f.key) ? 'on' : ''}" data-key="${f.key}"
+                 aria-pressed="${_listFilters.has(f.key)}">${f.label}</button>`).join('');
+    box.querySelectorAll('.filter-chip').forEach(btn =>
+        btn.addEventListener('click', () => toggleListFilter(btn.dataset.key)));
+}
+
+function toggleListFilter(key) {
+    const on = !_listFilters.has(key);
+    if (_list.category === '의료기관') _listFilters.clear();      // 의료기관은 한 가지만
+    if (on) _listFilters.add(key); else _listFilters.delete(key);
+    drawPlaceList();
+}
+
+function showPlaceList(places, category, query = '') {
+    _list = { places, category, query };
+    drawPlaceList();
+}
+
+async function drawPlaceList() {
+    const seq = ++_listSeq;
+    const { category, query } = _list;
+    const box = document.getElementById('dynamic-api-cards-injection-box');
+    renderListFilters(category);
+
+    let shown = _list.places;
+    if (category === '의료기관' && _listFilters.has('pediatric')) {
+        box.innerHTML = `<div style="text-align:center;padding:48px 0;color:var(--yeoro-muted);font-size:.85em;">
+            👶 소아청소년과를 찾는 중...</div>`;
+        shown = await getPediatricClinics();
+        if (seq !== _listSeq) return;
+    } else {
+        const active = filtersFor(category).filter(f => _listFilters.has(f.key));
+        shown = shown.filter(p => active.every(f => f.test(p)));
     }
 
-    renderPlaceCards(places, box);
+    if (!shown.length) {
+        const filtered = _listFilters.size > 0;
+        box.innerHTML = `<div style="text-align:center;padding:48px 0;color:var(--yeoro-muted);">
+            <div style="font-size:2em;margin-bottom:8px;">${query ? '🔍' : '📭'}</div>
+            <div style="font-size:.9em;">${query ? `"${esc(query)}" 검색 결과가 없어요.`
+                : filtered ? '고른 조건에 맞는 곳이 없어요.' : '표시할 장소가 없어요.'}</div>
+            <div style="font-size:.78em;margin-top:6px;opacity:.7;">${filtered ? '위의 조건을 하나 풀어 보세요.'
+                : query ? '다른 이름으로 검색해 보세요.' : ''}</div></div>`;
+    } else {
+        renderPlaceCards(shown, box);
+        const count = query ? `"${esc(query)}" 검색 결과 ${shown.length}곳`
+                    : _listFilters.size ? `조건에 맞는 곳 ${shown.length}곳` : '';
+        if (count) box.insertAdjacentHTML('afterbegin',
+            `<div style="font-size:.8em;color:var(--yeoro-muted);margin-bottom:10px;padding:0 2px;">${count}</div>`);
+        /* 검색 결과·소아과 목록은 보여줄 곳만 소요시간을 계산해 라벨을 채운다 */
+        if (query || _listFilters.has('pediatric')) {
+            const near = shown.slice(0, 30);
+            fetchDrivingInfo(near).then(() => updateVisibleDriveLabels(near)).catch(() => {});
+        }
+    }
+
+    if (category === '의료기관') {
+        box.insertAdjacentHTML('afterbegin', `<div class="medical-note">
+            위급하면 바로 ${telLinks('119', '🚨 119 전화')} 하세요. 응급실 병상은 병원이 보고한 값이라 실제와 다를 수 있으니,
+            가기 전에 전화로 확인하세요.</div>`);
+    }
+    refreshEmergencyBeds();
+}
+
+/* ── 전화번호 → 바로 걸기 ──────────────────────────────────────────
+   "044-850-7700", "044-861-1234~5", "044-111-2222 / 044-333-4444"처럼 섞여 오는
+   글에서 번호만 골라 누르면 전화 앱이 열리게 한다. 번호를 못 찾으면 글 그대로 둔다. */
+function telLinks(raw, label) {
+    const text = plainText(raw);
+    const found = text.match(/\d{2,4}-\d{3,4}-\d{4}|1\d{3}-\d{4}|\b0\d{8,11}\b|^1\d{2}$/g);
+    if (!found) return esc(text);
+    return [...new Set(found)].map(n =>
+        `<a class="tel-link" href="tel:${n.replace(/\D/g, '')}">${label || `📞 ${n}`}</a>`).join(' ');
+}
+
+/* ── 응급실 실시간 병상 표시 ─────────────────────────────────────── */
+function emergencyBoxHtml(place) {
+    const b = emergencyBedOf(place);
+    if (!b || b.beds === null) {
+        return `<div class="er-state">⚪ 지금 병상 정보를 받지 못했어요. 전화로 진료 가능 여부를 확인하세요.</div>`;
+    }
+    const left = Math.max(0, b.beds);
+    const crowded = b.total && left / b.total <= 0.2;
+    const [cls, word] = b.beds <= 0 ? ['full', '🔴 빈 병상 없음 · 바로 진료가 어려울 수 있어요']
+                      : crowded     ? ['busy', '🟠 진료 가능해 보여요 · 병상이 얼마 안 남았어요']
+                                    : ['open', '🟢 진료 가능해 보여요 · 빈 병상 있음'];
+    const count = (n, total) => `${Math.max(0, n)}${total ? `/${total}` : ''}개`;
+    const child = b.child !== null && b.childTotal ? ` · 소아 ${count(b.child, b.childTotal)}` : '';
+    const m = b.at.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/);
+    let when = '';
+    if (m) {
+        const old = (Date.now() - new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5])) / 60000;
+        when = ` · ${m[4]}:${m[5]} 기준${old > 120 ? ' (오래된 정보)' : ''}`;
+    }
+    return `<div class="er-state ${cls}"><b>${word}</b><br>
+        남은 응급실 병상 ${count(b.beds, b.total)}${child}${when}
+        ${b.tel ? `<div style="margin-top:4px;">응급실 직통 ${telLinks(b.tel)}</div>` : ''}</div>`;
+}
+/* 병상 수를 새로 받아 화면에 있는 응급실 카드만 고쳐 쓴다 */
+async function refreshEmergencyBeds() {
+    if (!document.querySelector('.er-box')) return;
+    await fetchEmergencyBeds();
+    document.querySelectorAll('.er-box').forEach(el => {
+        el.innerHTML = emergencyBoxHtml({ id: el.dataset.pid, hpid: el.dataset.hpid, name: el.dataset.name, source: 'egen' });
+    });
 }
 
 /* ── 장소 정보 보기 ────────────────────────────────────────────────
-   카드의 [정보] 버튼 → 카카오맵에서 찾은 주소·전화·분류를 보여주고,
-   더 자세히 보고 싶으면 카카오맵 페이지로 넘어갈 수 있게 한다. */
+   카드의 [정보] 버튼. 두 곳에서 받아 함께 보여준다.
+     관광공사 국문관광정보 : 소개글·이용시간·쉬는 날·주차·유모차 대여·홈페이지,
+                            음식점은 영업시간·대표메뉴·어린이 놀이방
+     카카오맵             : 도로명주소·전화·분류, 카카오맵 페이지 */
+let _infoSeq = 0;
 async function openPlaceInfo(item) {
     const box = document.getElementById('place-info-body');
     if (!box) return;
+    const seq = ++_infoSeq;
     box.innerHTML = `
         <div class="page-title" style="font-size:1.1em;margin-bottom:6px;">${esc(item.name)}</div>
         <p class="small m-0" style="color:var(--yeoro-muted);">정보를 불러오는 중...</p>`;
-    new bootstrap.Modal(document.getElementById('placeInfoModal')).show();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('placeInfoModal')).show();
 
-    const info = await fetchPlaceInfo(item);
-    const row = (icon, label, value) => value
-        ? `<div style="display:flex;gap:9px;padding:9px 0;border-bottom:1px solid var(--yeoro-border);">
+    const [info, intro, common] = await Promise.all([
+        fetchPlaceInfo(item), fetchTourIntro(item), fetchTourCommon(item),
+        item.source === 'egen' ? fetchEmergencyBeds() : null,
+    ]);
+    if (seq !== _infoSeq) return;            // 그 사이 다른 장소를 열었다
+
+    const rowHtml = (icon, label, html) => html
+        ? `<div class="info-row">
                <span style="flex:none;">${icon}</span>
                <div style="min-width:0;">
-                   <div style="font-size:.72em;color:var(--yeoro-muted);">${label}</div>
-                   <div style="font-size:.9em;font-weight:600;color:var(--yeoro-text);">${esc(value)}</div>
+                   <div class="info-label">${label}</div>
+                   <div class="info-value">${html}</div>
                </div>
            </div>` : '';
+    const row = (icon, label, value) => rowHtml(icon, label, value ? esc(value).replace(/\n/g, '<br>') : '');
 
+    const t    = intro || {};
     const addr = (info && info.addr) || item.addr || '';
-    const tel  = (info && info.tel)  || item.tel  || '';
+    const tel  = (info && info.tel)  || item.tel  || (common && common.tel) || t.contact || '';
     const cat  = (info && info.category) || item.desc || '';
     const bf   = item.barrierFree;
+    const access = accessInfo(item);
+    const food = item.category === '먹거리';
+    const overview = common && common.overview;
+    const today = new Date();
+    const closedToday = t.rest && isClosedOn(t.rest, today);
 
     box.innerHTML = `
         <div class="page-title" style="font-size:1.1em;margin-bottom:4px;">${esc(item.name)}</div>
         <div style="font-size:.78em;color:var(--yeoro-muted);margin-bottom:12px;">${esc(item.category||'')}</div>
+        ${item.source === 'egen' ? emergencyBoxHtml(item) : ''}
+        ${closedToday ? `<div class="timeline-warn">🗓️ 오늘(${WEEKDAYS[today.getDay()]}요일)은 쉬는 날이에요.</div>` : ''}
+        ${access.note ? `<div class="timeline-warn">⚠️ ${esc(access.note)}</div>` : ''}
 
+        ${overview ? `<div class="info-overview" id="info-overview">${esc(overview).replace(/\n/g, '<br>')}</div>
+            ${overview.length > 120 ? '<button class="info-more" id="info-more">더 보기</button>' : ''}` : ''}
+
+        ${row('🕘', food ? '영업시간' : '이용시간', t.hours)}
+        ${row('🗓️','쉬는 날', t.rest)}
+        ${row('📅','장날', t.fairday)}
+        ${row('🍽️','대표 메뉴', t.firstMenu)}
+        ${t.menu && t.menu !== t.firstMenu ? row('📋','메뉴', t.menu) : ''}
+        ${row('🧸','어린이 놀이방', t.kids)}
+        ${row('🥡','포장', t.packing)}
+        ${row('📝','예약', t.reserve)}
+        ${row('💳', food ? '이용요금' : '입장·이용요금', t.fee)}
+        ${row('🅿️','주차', [t.parking, t.parkingFee].filter(Boolean).join('\n'))}
+        ${bfHas(bf, 'stroller') ? '' : row('🚼','유모차 대여', t.stroller)}
+        ${bf && bf.restroom ? '' : row('🚻','화장실', t.restroom)}
         ${row('📍','주소', addr)}
-        ${row('📞','전화', tel)}
+        ${rowHtml('📞','전화', tel ? telLinks(tel) : '')}
         ${row('🏷️','분류', cat)}
         ${item._driveMin!=null ? row('🚗','내 위치에서', `약 ${item._driveMin}분 (${item._driveKm}km)`) : ''}
 
         ${bf ? `<div class="bf-box" style="margin-top:12px;">
             <div class="bf-title">♿ 무장애 시설</div>
-            <div class="bf-detail" style="display:block;">${Object.keys(bf).map(k=>{
-                const l = BARRIER_FREE_LABELS[k];
-                return l ? `<div><b>${l[1]}</b> — ${esc(bf[k])}</div>` : '';
-            }).join('')}</div></div>` : ''}
+            <div class="bf-detail" style="display:block;">${barrierFreeDetailHtml(bf)}</div></div>` : ''}
 
-        ${!info ? `<p class="small mt-3 mb-0" style="color:var(--yeoro-muted);">
-            카카오맵에서 추가 정보를 찾지 못했어요.</p>` : ''}
+        ${!info && !intro && !common && !tel ? `<p class="small mt-3 mb-0" style="color:var(--yeoro-muted);">
+            추가 정보를 찾지 못했어요.</p>` : ''}
 
-        <div style="display:flex;gap:8px;margin-top:16px;">
-            ${(info && info.placeUrl) ? `<button class="y-btn-secondary" style="flex:1;margin:0;"
-                onclick="openExternal('${esc(info.placeUrl)}')">🗺️ 카카오맵에서 보기</button>` : ''}
-            ${(item.lat&&item.lng) ? `<button class="y-btn-primary" style="flex:1;padding:13px;"
-                onclick="openKakaoRoute('${esc(item.name).replace(/'/g,'')}',${item.lat},${item.lng})">🚗 길찾기</button>` : ''}
+        <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;">
+            ${common && common.homepage ? '<button class="y-btn-secondary" id="info-home" style="flex:1 1 40%;margin:0;">🌐 홈페이지</button>' : ''}
+            ${info && info.placeUrl ? '<button class="y-btn-secondary" id="info-kakao" style="flex:1 1 40%;margin:0;">🗺️ 카카오맵에서 보기</button>' : ''}
+            ${(item.lat&&item.lng) ? '<button class="y-btn-primary" id="info-route" style="flex:1 1 40%;padding:13px;">🚗 길찾기</button>' : ''}
         </div>`;
+
+    /* 주소·이름은 바깥에서 온 글이라 onclick 문자열에 넣지 않고 직접 연결한다 */
+    const on = (id, fn) => document.getElementById(id)?.addEventListener('click', fn);
+    on('info-home',  () => openExternal(common.homepage));
+    on('info-kakao', () => openExternal(info.placeUrl));
+    on('info-route', () => openKakaoRoute(item.name, item.lat, item.lng));
+    on('info-more',  e => {
+        const open = document.getElementById('info-overview').classList.toggle('open');
+        e.currentTarget.textContent = open ? '접기' : '더 보기';
+    });
+}
+
+/* 무장애 시설 설명 목록 — 카드와 정보 창에서 함께 쓴다 */
+function barrierFreeDetailHtml(bf) {
+    return Object.keys(bf).map(k => {
+        const label = BARRIER_FREE_LABELS[k];
+        return label ? `<div><b>${label[1]}</b> — ${esc(bfText(bf[k]))}</div>` : '';
+    }).join('');
 }
 
 /* 외부 페이지 열기 — 앱에서는 네이티브가 가로채 밖에서 연다 */
@@ -567,16 +758,15 @@ function barrierFreeChips(item) {
     const chips = Object.keys(bf).map(k => {
         const label = BARRIER_FREE_LABELS[k];
         if (!label) return '';
-        return `<span class="bf-chip" title="${esc(bf[k])}">${label[0]} ${label[1]}</span>`;
+        /* "대여 불가"·"없음"인 시설은 칩으로 띄우지 않는다 (자세한 설명에는 그대로 나온다) */
+        if (k !== 'route' && k !== 'exit' && !bfHas(bf, k)) return '';
+        return `<span class="bf-chip">${label[0]} ${label[1]}</span>`;
     }).join('');
     if (!chips) return '';
     return `<div class="bf-box">
         <div class="bf-title">♿ 무장애 시설</div>
         <div class="bf-chips">${chips}</div>
-        <div class="bf-detail">${Object.keys(bf).map(k=>{
-            const label = BARRIER_FREE_LABELS[k];
-            return label ? `<div><b>${label[1]}</b> — ${esc(bf[k])}</div>` : '';
-        }).join('')}</div>
+        <div class="bf-detail">${barrierFreeDetailHtml(bf)}</div>
     </div>`;
 }
 
@@ -587,19 +777,25 @@ function renderPlaceCards(places, box) {
         const inCart = cart.some(c=>c.id===item.id);
         const dist   = item._driveMin!=null ? `🚗 약 ${item._driveMin}분 (${item._driveKm}km) · `
                      : item._dist!=null     ? `직선거리 ${item._dist}km · ` : '';
+        const access = accessInfo(item);
+        const listed = ['관광명소', '먹거리'].includes(item.category);     // 무장애/일반을 구분해 보여줄 곳
         const card   = document.createElement('div');
         card.className = 'place-card';
         card.dataset.pid = item.id;   // 백그라운드 실도로 갱신 시 라벨 찾기용
         card.innerHTML = `
-            <div class="place-name">${esc(item.name)}${sourceBadge(item.source||'local')}</div>
+            <div class="place-name">${esc(item.name)}${sourceBadge(item.source||'local')}${listed ? ' ' + accessTag(item) : ''}</div>
             <div class="place-meta">${dist}세종시</div>
             <div class="place-desc">${esc(item.desc||'')}</div>
-            ${item.tel?`<div style="font-size:.78em;color:var(--yeoro-muted);margin-bottom:6px;">📞 ${esc(item.tel)}</div>`:''}
+            ${item.source === 'egen' ? '<div class="er-box"><div class="er-state">응급실 병상을 확인하는 중...</div></div>' : ''}
+            ${item.tel?`<div style="font-size:.78em;color:var(--yeoro-muted);margin-bottom:6px;">${telLinks(item.tel)}</div>`:''}
+            ${listed && access.note ? `<div class="timeline-warn">⚠️ ${esc(access.note)}</div>` : ''}
             ${barrierFreeChips(item)}
             <button class="info-btn">ℹ️ 정보</button>
             ${(item.lat&&item.lng)?`<button class="route-btn">🚗 길찾기</button>`:''}
             <button class="add-btn" ${inCart?'disabled style="opacity:.5"':''}>
                 ${inCart?'담김':'추가'}</button>`;
+        const er = card.querySelector('.er-box');
+        if (er) { er.dataset.pid = item.id; er.dataset.hpid = item.hpid || ''; er.dataset.name = item.name; }
         card.querySelector('.route-btn')?.addEventListener('click', ()=>{
             openKakaoRoute(item.name, item.lat, item.lng);
         });
@@ -619,8 +815,27 @@ function renderPlaceCards(places, box) {
 
 /* ── 상단 통합 검색 ──────────────────────────────────────────────
    관광명소·음식점·축제·의료기관을 한 번에 검색한다.
+   이름·주소·분류뿐 아니라 무장애 안내 문구도 찾는다 — "수유실", "휠체어 대여",
+   "점자블록"으로 검색하면 그 시설이 있는 곳이 나온다.
    미리받기(prefetch) 캐시 덕에 대부분 즉시 결과가 나온다. */
 const SEARCH_CATEGORIES = ['관광명소','먹거리','축제','의료기관'];
+
+/* 무장애 정보를 검색용 글로 바꾼다. '대여 불가'·'없음'인 시설은 넣지 않는다. */
+function barrierFreeSearchText(place) {
+    const bf = place.barrierFree;
+    if (!bf) return '';
+    const words = Object.keys(bf)
+        .filter(k => BARRIER_FREE_LABELS[k] && (k === 'route' || k === 'exit' || bfHas(bf, k)))
+        .map(k => `${BARRIER_FREE_LABELS[k][1]} ${bfText(bf[k])}`);
+    return `무장애 ${words.join(' ')}`;
+}
+/* 띄어쓰기로 나눈 낱말이 모두 들어 있으면 찾은 것으로 본다 ("공원 수유실") */
+function placeMatches(place, query) {
+    const hay = `${place.name||''} ${place.addr||''} ${place.desc||''} ${barrierFreeSearchText(place)}`.toLowerCase();
+    const flat = hay.replace(/\s/g, '');
+    return String(query).toLowerCase().split(/\s+/).filter(Boolean)
+        .every(w => hay.includes(w) || flat.includes(w));
+}
 
 function onSearchInput(value) {
     document.getElementById('search-clear').style.display = value ? 'inline' : 'none';
@@ -643,39 +858,30 @@ async function runGlobalSearch(query) {
         return;
     }
 
+    const seqNow = ++_listSeq;
     document.querySelectorAll('.cat-tab').forEach(b=>b.classList.remove('active'));
     changeScreen('api-list');
+    _listFilters.clear();
+    renderListFilters('');
     const box = document.getElementById('dynamic-api-cards-injection-box');
     box.innerHTML = `<div style="text-align:center;padding:48px 0;color:var(--yeoro-muted);">
         <div style="font-size:2em;margin-bottom:8px;">🔍</div>
         <div style="font-size:.85em;font-weight:600;">"${esc(q)}" 검색 중...</div></div>`;
 
-    /* 전 카테고리 목록만 불러와(소요시간 계산은 생략) 이름·주소·설명에서 검색 */
+    /* 전 카테고리 목록만 불러와(소요시간 계산은 생략) 이름·주소·설명·무장애 문구에서 검색 */
     const lists = await Promise.all(
         SEARCH_CATEGORIES.map(c=>getPlaces(c, { withDrive:false })));
-    const nq = q.toLowerCase();
+    if (seqNow !== _listSeq) return;
     const seen = new Set();
     const results = [];
     lists.flat().forEach(p=>{
-        const hay = `${p.name||''} ${p.addr||''} ${p.desc||''}`.toLowerCase();
-        if (hay.includes(nq) && !seen.has(p.id)) { seen.add(p.id); results.push(p); }
+        if (!seen.has(p.id) && placeMatches(p, q)) { seen.add(p.id); results.push(p); }
     });
-    /* 가까운 순 정렬 */
+    /* 이름에 검색어가 든 곳을 먼저, 그 안에서 가까운 순 정렬 */
+    const flatQ = q.toLowerCase().replace(/\s/g, '');
+    const byName = p => (p.name||'').toLowerCase().replace(/\s/g, '').includes(flatQ) ? 0 : 1;
     const key = p => p._driveMin!=null ? p._driveMin : p._dist!=null ? p._dist*3 : Infinity;
-    results.sort((a,b)=>key(a)-key(b));
+    results.sort((a,b)=>byName(a)-byName(b) || key(a)-key(b));
 
-    if (!results.length) {
-        box.innerHTML=`<div style="text-align:center;padding:48px 0;color:var(--yeoro-muted);">
-            <div style="font-size:2em;margin-bottom:8px;">🔍</div>
-            <div style="font-size:.9em;">"${esc(q)}" 검색 결과가 없어요.</div>
-            <div style="font-size:.78em;margin-top:6px;opacity:.7;">다른 이름으로 검색해 보세요.</div></div>`;
-        return;
-    }
-    renderPlaceCards(results, box);   // box를 비우고 카드 채움
-    box.insertAdjacentHTML('afterbegin',
-        `<div style="font-size:.8em;color:var(--yeoro-muted);margin-bottom:10px;padding:0 2px;">
-            "${esc(q)}" 검색 결과 ${results.length}곳</div>`);
-
-    /* 검색 결과에 대해서만 소요시간을 계산해 라벨을 채운다 */
-    fetchDrivingInfo(results).then(()=>updateVisibleDriveLabels(results)).catch(()=>{});
+    showPlaceList(results, 'search', q);
 }

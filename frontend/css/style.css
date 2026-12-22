@@ -824,6 +824,104 @@ html[data-theme="dark"] .bf-detail, .theme-dark .bf-detail { color: #A9CFBA; }
 }
 .timeline-title { font-weight: 700; font-size: 1em; margin-bottom: 2px; color: var(--yeoro-navy); }
 .timeline-sub   { font-size: 0.8em; color: var(--yeoro-muted); }
+.timeline-time  { font-weight: 800; font-size: .86em; color: var(--yeoro-blue); margin-bottom: 2px; }
+.timeline-time span { font-weight: 600; color: var(--yeoro-sub); }
+.timeline-rest  { font-size: .74em; color: var(--yeoro-muted); margin-top: 5px; }
+.timeline-warn  {
+    font-size: .78em; font-weight: 600; line-height: 1.5;
+    color: #9A4A00; background: #FFF4E5; border: 1px solid #FFD9A8;
+    border-radius: 10px; padding: 7px 10px; margin: 7px 0;
+}
+/* 장소와 장소 사이 — 이동시간 */
+.timeline-leg {
+    margin-left: 8px; padding: 0 0 14px 24px;
+    border-left: 2px dashed var(--yeoro-border);
+    font-size: .8em; font-weight: 600; color: var(--yeoro-sub);
+}
+.timeline-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.timeline-btns .btn { font-size: .78em; }
+.timeline-route-btn { background: #FEE500 !important; color: #191919 !important; border: none; }
+.timeline-info-btn {
+    background: var(--yeoro-white); color: var(--yeoro-blue);
+    border: 1px solid var(--yeoro-border) !important;
+}
+/* 일정 요약 */
+.course-head  { margin-bottom: 12px; }
+.course-when  { font-weight: 800; font-size: .95em; color: var(--yeoro-navy); }
+.course-total { font-size: .85em; color: var(--yeoro-sub); margin-top: 3px; }
+.course-total b { color: var(--yeoro-blue); }
+.course-note  { font-size: .76em; color: var(--yeoro-muted); line-height: 1.5; margin-top: 5px; }
+.course-day   {
+    font-weight: 800; font-size: .9em; color: var(--yeoro-navy);
+    margin: 18px 0 10px; padding-top: 14px; border-top: 1px solid var(--yeoro-border);
+}
+.course-route { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--yeoro-border); }
+.course-route-names { font-size: .76em; color: var(--yeoro-muted); line-height: 1.45; margin-top: 8px; }
+.course-foot  { font-size: .72em; color: var(--yeoro-muted); line-height: 1.5; margin-top: 10px; }
+/* 추천 이유 · 편의시설 칩 */
+.reason-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.reason-chip  {
+    font-size: .74em; font-weight: 700; padding: 3px 8px; border-radius: 8px;
+    background: var(--yeoro-white); color: #24509E; border: 1px solid #D5E1F7;
+}
+.reason-chip.muted { background: transparent; color: var(--yeoro-muted); border: 1px dashed var(--yeoro-border); font-weight: 600; }
+/* 이름 옆 무장애/일반 구분 */
+.bf-tag {
+    display: inline-block; vertical-align: middle; white-space: nowrap;
+    font-size: .68rem; font-weight: 700; padding: 2px 7px; border-radius: 7px;
+    background: #EAF6EE; color: #1F7A4D;
+}
+.bf-tag.plain { background: transparent; color: var(--yeoro-muted); border: 1px solid var(--yeoro-border); font-weight: 600; }
+.bf-tag.warn  { background: #FFF4E5; color: #9A4A00; }
+
+/* ── 목록 위 조건 칩 ── */
+.list-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 14px; }
+.list-filters.hidden { display: none; }
+.filter-chip {
+    border: 1.5px solid var(--yeoro-border); border-radius: 999px;
+    background: var(--yeoro-white); color: var(--yeoro-sub);
+    padding: 8px 13px; font-size: .8em; font-weight: 700; cursor: pointer;
+}
+.filter-chip.on { background: var(--yeoro-blue); border-color: var(--yeoro-blue); color: #fff; }
+
+/* ── 의료기관 ── */
+.medical-note {
+    font-size: .8em; line-height: 1.6; color: var(--yeoro-sub);
+    background: #FDECEC; border: 1px solid #F6C9C9; border-radius: 12px;
+    padding: 10px 12px; margin-bottom: 12px;
+}
+.medical-note .tel-link { color: #B3261E; }
+.er-state {
+    font-size: .8em; line-height: 1.55; color: var(--yeoro-text);
+    background: var(--yeoro-white); border: 1px solid var(--yeoro-border);
+    border-left: 4px solid var(--yeoro-border); border-radius: 10px;
+    padding: 8px 11px; margin-bottom: 8px;
+}
+.er-state.open { border-left-color: #2E9E5B; }
+.er-state.busy { border-left-color: #E8891C; }
+.er-state.full { border-left-color: #C0392B; }
+.tel-link { color: var(--yeoro-blue); font-weight: 700; text-decoration: none; white-space: nowrap; }
+
+/* ── 장소 정보 창 ── */
+.info-row   { display: flex; gap: 9px; padding: 9px 0; border-bottom: 1px solid var(--yeoro-border); }
+.info-label { font-size: .72em; color: var(--yeoro-muted); }
+.info-value { font-size: .9em; font-weight: 600; color: var(--yeoro-text); overflow-wrap: anywhere; }
+.info-overview {
+    font-size: .86em; line-height: 1.6; color: var(--yeoro-sub);
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden;
+}
+.info-overview.open { display: block; }
+.info-more  { border: none; background: none; padding: 4px 0 8px; font-size: .8em; font-weight: 700; color: var(--yeoro-blue); }
+
+/* 어두운 화면 */
+html[data-theme="dark"] .reason-chip, .theme-dark .reason-chip { background: #1B2B45; color: #A9C6F5; border-color: #2B4166; }
+html[data-theme="dark"] .reason-chip.muted, .theme-dark .reason-chip.muted { background: transparent; color: var(--yeoro-muted); }
+html[data-theme="dark"] .bf-tag, .theme-dark .bf-tag { background: #16251C; color: #7FD3A3; }
+html[data-theme="dark"] .bf-tag.plain, .theme-dark .bf-tag.plain { background: transparent; color: var(--yeoro-muted); }
+html[data-theme="dark"] .bf-tag.warn, .theme-dark .bf-tag.warn,
+html[data-theme="dark"] .timeline-warn, .theme-dark .timeline-warn { background: #2E2213; color: #FFC58A; border-color: #5A4020; }
+html[data-theme="dark"] .medical-note, .theme-dark .medical-note { background: #2B1A1C; border-color: #57302F; }
+html[data-theme="dark"] .medical-note .tel-link, .theme-dark .medical-note .tel-link { color: #FF9E95; }
 
 /* ── 바텀 내비 ── */
 .app-bottom-nav {
