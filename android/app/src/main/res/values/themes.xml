@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Yeoro" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:statusBarColor">#2F5FE0</item>
+        <!-- 안드로이드 14 이하에서만 쓰인다. 15부터는 activity_main.xml의 statusBarArea가 색을 칠한다. -->
+        <item name="android:statusBarColor">@color/status_bar</item>
         <item name="android:windowBackground">#F7F9FD</item>
     </style>
 </resources>

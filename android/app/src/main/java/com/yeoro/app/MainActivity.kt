@@ -2,20 +2,29 @@ package com.yeoro.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.kakao.sdk.auth.model.Prompt
 import com.kakao.sdk.common.model.ClientError
 import com.kakao.sdk.common.model.ClientErrorCause
@@ -33,6 +42,7 @@ import org.json.JSONObject
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var navigationBarArea: View
 
     // 위치 권한을 요청하는 동안 잠시 보관해두는 WebView geolocation 콜백.
     // 사용자가 권한 팝업에서 응답하면 onRequestPermissionsResult에서 이 콜백을 다시 살려준다.
@@ -60,6 +70,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val REQ_LOCATION = 100
+        const val APP_PAGE_PREFIX = "file:///android_asset/www/"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -68,6 +79,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         webView = findViewById(R.id.webView)
+        setUpSystemBars()
+        setUpBackButton()
+
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.allowFileAccess = true
@@ -133,7 +147,86 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        webView.loadUrl("file:///android_asset/www/index.html")
+        webView.loadUrl(APP_PAGE_PREFIX + "index.html")
+    }
+
+    /**
+     * 상태바·내비게이션바·키보드 자리만큼 화면을 비워 둔다.
+     *
+     * 안드로이드 15부터(API 35 이상 대상 앱) 앱 화면이 상태바와 내비게이션바 뒤까지 채워진다.
+     * 그대로 두면 여로의 제목 줄과 하단 메뉴가 가려진다. 버전마다 모양이 달라지지 않도록
+     * 낮은 버전에서도 같은 방식으로 그린 뒤, 위아래 칸의 높이를 실제 크기에 맞춘다.
+     */
+    private fun setUpSystemBars() {
+        navigationBarArea = findViewById(R.id.navigationBarArea)
+        val statusBarArea = findViewById<View>(R.id.statusBarArea)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // 시스템이 내비게이션바에 덧칠하는 반투명 막을 끄고 여로 색이 그대로 보이게 한다
+            window.isNavigationBarContrastEnforced = false
+        }
+        setDarkTheme(false)
+
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { root, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            val keyboardUp = keyboard > bars.bottom
+            // 키보드가 올라오면 그 위까지만 화면을 쓴다 — 입력칸이 가려지지 않는다
+            root.setPadding(bars.left, 0, bars.right, if (keyboardUp) keyboard else 0)
+            setHeight(statusBarArea, bars.top)
+            setHeight(navigationBarArea, if (keyboardUp) 0 else bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+    }
+
+    private fun setHeight(view: View, pixels: Int) {
+        if (view.layoutParams.height == pixels) return
+        view.layoutParams = view.layoutParams.apply { height = pixels }
+    }
+
+    /** KakaoLoginBridge(JS) → 여로의 밝은/어두운 모드에 맞춰 내비게이션바 색을 바꾼다. */
+    fun setDarkTheme(dark: Boolean) {
+        // 안드로이드 7은 내비게이션바 단추를 어둡게 바꿀 수 없어, 밝은 배경에서는 단추가 안 보인다
+        val canDarkenIcons = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        val color = when {
+            dark -> ContextCompat.getColor(this, R.color.navigation_bar_dark)
+            canDarkenIcons -> ContextCompat.getColor(this, R.color.navigation_bar_light)
+            else -> Color.BLACK
+        }
+        navigationBarArea.setBackgroundColor(color)
+        @Suppress("DEPRECATION")   // 안드로이드 14 이하에서 쓰인다 (15부터는 위의 칸이 색을 칠한다)
+        window.navigationBarColor = color
+        WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightNavigationBars = !dark && canDarkenIcons
+    }
+
+    /**
+     * 뒤로가기 — 열린 창 닫기 → 홈으로 → 앱 나가기.
+     *
+     * 여로는 한 페이지 안에서 화면만 바꾸는 구조라 WebView의 방문 기록으로는 뒤로 갈 수 없다.
+     * 그래서 무엇을 닫을지는 웹(screens.js의 onNativeBack)이 정하고, 닫을 것이 없다고
+     * 답할 때만 앱을 나간다. API 36부터는 onBackPressed()가 불리지 않아 이 방식을 쓴다.
+     */
+    private fun setUpBackButton() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                // 여로 화면이 아닌 다른 페이지로 넘어가 있으면 먼저 돌아온다
+                if (webView.url?.startsWith(APP_PAGE_PREFIX) != true && webView.canGoBack()) {
+                    webView.goBack()
+                    return
+                }
+                val script = "(typeof onNativeBack === 'function') ? onNativeBack() : false"
+                webView.evaluateJavascript(script) { handled ->
+                    if (handled == "true" || isFinishing || isDestroyed) return@evaluateJavascript
+                    // 우리 처리를 잠깐 끄고 시스템 기본 동작(앱 나가기)에 맡긴다
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            }
+        })
     }
 
     override fun onRequestPermissionsResult(
@@ -162,12 +255,14 @@ class MainActivity : AppCompatActivity() {
                 this, Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
 
-    override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
-    }
-
     private fun openInCustomTabs(url: String) {
-        CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
+        try {
+            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
+        } catch (e: ActivityNotFoundException) {
+            // 브라우저가 하나도 없거나 꺼 둔 기기 — 앱이 꺼지지 않도록 안내만 한다
+            Log.w("Yeoro", "링크를 열 브라우저가 없음: $url", e)
+            Toast.makeText(this, "링크를 열 수 있는 브라우저 앱이 없어요", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** KakaoLoginBridge(JS) → 외부 페이지(카카오맵 등)를 브라우저 탭으로 연다. */

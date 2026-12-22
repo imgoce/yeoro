@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 상태바(맨 위) -->
+    <color name="status_bar">#2F5FE0</color>
+    <!-- 내비게이션바(맨 아래) — 여로 하단 메뉴와 이어져 보이도록 같은 색으로 맞춘다 (style.css의 .app-bottom-nav) -->
+    <color name="navigation_bar_light">#FFFFFF</color>
+    <color name="navigation_bar_dark">#161C28</color>
+</resources>

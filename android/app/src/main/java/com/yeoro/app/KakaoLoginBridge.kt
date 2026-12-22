@@ -36,4 +36,10 @@ class KakaoLoginBridge(private val activity: MainActivity) {
     fun logoutKakao() {
         activity.runOnUiThread { activity.logoutKakao() }
     }
+
+    /** 여로의 밝은/어두운 모드를 알려준다. 맨 아래 내비게이션바 색을 화면과 맞춘다. */
+    @JavascriptInterface
+    fun setDarkTheme(dark: Boolean) {
+        activity.runOnUiThread { activity.setDarkTheme(dark) }
+    }
 }

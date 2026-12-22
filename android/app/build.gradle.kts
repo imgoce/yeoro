@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
@@ -17,14 +18,15 @@ val kakaoNativeAppKey: String = (localProperties.getProperty("KAKAO_NATIVE_APP_K
 
 android {
     namespace = "com.yeoro.app"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.yeoro.app"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 36
+        // 스토어에 새로 올릴 때마다 versionCode를 1씩 올린다 (이전 버전보다 작거나 같으면 등록되지 않는다)
+        versionCode = 2
+        versionName = "1.1"
 
         buildConfigField("String", "KAKAO_NATIVE_APP_KEY", "\"$kakaoNativeAppKey\"")
         // 카카오 SDK의 계정(브라우저) 로그인 리다이렉트가 사용하는 커스텀 스킴: kakao{NATIVE_APP_KEY}://oauth
@@ -47,8 +49,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 

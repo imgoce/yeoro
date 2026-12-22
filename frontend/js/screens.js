@@ -15,6 +15,47 @@ function changeScreen(id) {
     }
 }
 
+/* ── 안드로이드 뒤로가기 ───────────────────────────────────────────
+   앱(MainActivity)이 뒤로가기를 누를 때마다 부른다.
+     열린 창이 있으면   → 그 창만 닫는다
+     홈이 아닌 화면이면 → 홈으로 간다
+     홈이면             → false를 돌려주고, 앱이 스스로 나간다
+   true = 여기서 처리했으니 앱을 닫지 말 것 / false = 닫을 것이 없음 */
+function onNativeBack() {
+    const visible = id => {
+        const el = document.getElementById(id);
+        return !!el && !el.classList.contains('hidden');
+    };
+
+    /* ① 열린 창 — 여러 개가 겹쳤으면 맨 위의 것부터 */
+    const modals = document.querySelectorAll('.modal.show');
+    const top = modals[modals.length - 1];
+    if (top) {
+        /* 처음 시작할 때의 글자 크기 창은 건너뛸 수 없는 단계라 닫지 않고 앱을 나간다 */
+        if (top.dataset.bsBackdrop === 'static') return false;
+        /* 탈퇴를 처리하는 동안에는 창을 닫지 않는다 */
+        if (top.id === 'withdrawModal' && document.getElementById('withdraw-confirm-btn').disabled) return true;
+        bootstrap.Modal.getInstance(top)?.hide();
+        return true;
+    }
+    if (document.body.classList.contains('modal-open')) return true;   // 창이 열리거나 닫히는 중
+    if (visible('inapp-map-screen')) { closeInAppMap(); return true; }
+
+    /* ② 시작 단계(동의·안내·위치)에서는 돌아갈 홈이 아직 없다 */
+    const steps = ['splash-screen', 'wake-screen', 'agree-screen', 'onboard-screen', 'location-permission-screen'];
+    if (steps.some(visible)) return false;
+    if (visible('auth-screen')) {
+        if (!userSession.userId) return false;       // 처음이거나 로그아웃한 상태
+        hideAuthScreen();                            // 둘러보다가 로그인 화면을 연 경우 — 보던 곳으로
+        return true;
+    }
+
+    /* ③ 홈이 아니면 홈으로 */
+    if (visible('screen-main')) return false;
+    changeScreen('main');
+    return true;
+}
+
 /* ── 시작 로그인 페이지(독립 오버레이) 열기/닫기 ──────────────── */
 function goToAuthScreen() {
     document.getElementById('auth-screen').classList.remove('hidden');

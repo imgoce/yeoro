@@ -55,7 +55,7 @@ cp android/local.properties.example android/local.properties
 
 ## 빌드 & 실행
 
-Android Studio(Hedgehog 이상 권장)로 `android/` 폴더를 열면:
+Android Studio(Meerkat Feature Drop 이상)로 `android/` 폴더를 열면:
 
 - Gradle Wrapper jar가 자동으로 생성/동기화된다 (이 저장소에는 `gradlew`/`gradlew.bat`
   스크립트와 `gradle-wrapper.properties`만 있고, 바이너리인 `gradle-wrapper.jar`는 커밋되어
@@ -70,6 +70,18 @@ CLI로 하려면 (Gradle Wrapper 준비 후):
 cd android
 ./gradlew assembleDebug   # 또는 gradlew.bat (Windows)
 ```
+
+## 대상 버전 (API 36)
+
+`compileSdk`·`targetSdk`는 36(안드로이드 16)이다. 처음 빌드하기 전에 Android Studio의
+SDK Manager에서 **Android SDK Platform 36**을 설치한다.
+
+- 앱 화면이 상태바·내비게이션바 뒤까지 채워지므로 `MainActivity.setUpSystemBars()`가 그만큼
+  자리를 비운다. 키보드가 올라왔을 때의 높이도 여기서 맞춘다.
+- 뒤로가기는 `MainActivity.setUpBackButton()` → `frontend/js/screens.js`의 `onNativeBack()` 순으로
+  처리한다. 열린 창 닫기 → 홈으로 → 앱 나가기 순서이고, 새 창이나 화면을 추가하면
+  `onNativeBack()`에서 닫히는지 확인한다.
+- 스토어에 새로 올릴 때마다 `app/build.gradle.kts`의 `versionCode`를 올린다.
 
 ## 알려진 제약 / 확인 필요 사항
 

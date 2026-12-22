@@ -64,6 +64,10 @@ function applyTheme(theme) {
     const wrap = document.getElementById('app-root-wrapper');
     if (wrap) wrap.classList.toggle('theme-dark', dark);
     document.body.classList.toggle('theme-dark', dark);
+    /* 앱에서는 맨 아래 내비게이션바 색도 화면에 맞춘다 */
+    if (window.YeoroNative && typeof window.YeoroNative.setDarkTheme === 'function') {
+        try { window.YeoroNative.setDarkTheme(dark); } catch (e) {}
+    }
 }
 
 /* 지금 고른 버튼에 표시 */
