@@ -1,12 +1,16 @@
+import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.cart import router as cart_router
@@ -23,14 +27,29 @@ from app.api.routes.travel_log import router as travel_log_router
 from app.api.routes.routes import router as routes_router
 from app.api.routes.users import router as users_router
 from app.core.config import settings
-from app.db.base import Base
-from app.db.session import SessionLocal, engine
-from app.models.medical_facility import MedicalFacility
+from app.db.startup import prepare_database
+from app.models.medical_facility import MedicalFacility  # noqa: F401  (테이블 등록용)
+
+logger = logging.getLogger("uvicorn.error")
+
+DB_UNAVAILABLE_MESSAGE = "지금은 로그인·여행기록 저장을 이용할 수 없어요. 잠시 뒤 다시 시도해 주세요."
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    Base.metadata.create_all(bind=engine)
+    # DB가 죽어 있어도 서버는 떠야 한다. 다른 스레드에서 준비하고 실패는 기록만 남긴다.
+    await asyncio.to_thread(prepare_database, True)
     yield
+
+
+async def _database_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """DB에 닿지 못한 요청은 500 대신 503과 이용자용 안내를 돌려준다."""
+    logger.error("DB 오류로 요청 실패: %s %s (%s)", request.method, request.url.path, type(exc).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": DB_UNAVAILABLE_MESSAGE},
+        headers={"Retry-After": "15"},
+    )
 
 
 def create_application() -> FastAPI:
@@ -61,6 +80,9 @@ def create_application() -> FastAPI:
         allow_headers=["*"],
     )
     
+    for error in (OperationalError, InterfaceError, PoolTimeoutError):
+        application.add_exception_handler(error, _database_unavailable)
+
     application.include_router(auth_router)
     application.include_router(health_router)
     
