@@ -25,7 +25,7 @@ async function syncTravelLogFromServer() {
     if (!rows) return;
     const local = getTravelLog(userSession.userId);
     const log = rows.map(row => {
-        const date = (row.created_at||'').slice(0,10).replace(/-/g,'.');
+        const date = serverDateLabel(row.created_at);
         /* 서버는 출처(담은 곳/추천받은 곳)를 저장하지 않으므로
            같은 장소·날짜의 로컬 기록에서 출처를 이어받는다 */
         const prev = local.find(l => l.name === row.place_name && l.date === date);
@@ -35,8 +35,21 @@ async function syncTravelLogFromServer() {
             origin: (prev && prev.origin) || 'cart',
         };
     });
-    saveTravelLog(userSession.userId, log);
+    /* 아직 서버에 올라가지 못한 기록은 지우지 않고 그대로 둔다 */
+    const waiting = local.filter(l => String(l.id).startsWith('log_')
+        && !log.some(r => r.name === l.name && r.date === l.date));
+    saveTravelLog(userSession.userId, [...waiting, ...log]);
     renderTravelLog();
+}
+
+/* 서버 시각은 세계 표준시(UTC)라 그대로 자르면 아침 9시 전 기록이 어제로 보인다.
+   이 기기의 날짜로 바꿔서 쓴다. */
+function serverDateLabel(raw) {
+    const s = String(raw || '');
+    if (!s) return '';
+    const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : s + 'Z');
+    if (isNaN(d)) return s.slice(0,10).replace(/-/g,'.');
+    return `${d.getFullYear()}.${String(d.getMonth()+1).padStart(2,'0')}.${String(d.getDate()).padStart(2,'0')}`;
 }
 
 /* ── 여행로그 저장/조회 — userId별로 키를 분리해 누구든 기록 유지 ── */
@@ -50,7 +63,9 @@ function saveTravelLog(userId, log) {
 /* origin — 이 기록이 어디서 왔는지
    'cart'   : 내가 직접 장바구니에 담아 일정으로 만든 곳
    'random' : 🎲 랜덤 추천으로 받은 곳
-   'weather': 🌤️ 날씨 맞춤 코스로 받은 곳                              */
+   'weather': 🌤️ 날씨 맞춤 코스로 받은 곳
+   'product': ✨ 맞춤형 여행상품으로 받은 곳
+   'barrier': ♿ 무장애 코스로 받은 곳                                  */
 function addToTravelLog(items, origin = 'cart') {
     if (!userSession.userId) return;
     const log = getTravelLog(userSession.userId);
@@ -82,12 +97,14 @@ function addToTravelLog(items, origin = 'cart') {
 
     /* 로그인해 토큰이 있으면 서버에도 남긴다 */
     if (getAuthToken()) {
-        toUpload.forEach(item=>{
+        /* 모두 올린 뒤에 한 번만 맞춘다. 한 건 올릴 때마다 맞추면 아직 안 올라간
+           기록이 지워지고, 돌아올 때 '추천받은 곳' 표시를 잃어버린다. */
+        Promise.all(toUpload.map(item =>
             apiFetchAuthed('/users/me/travel-logs', {
                 method: 'POST',
                 body: JSON.stringify({ place_name:item.name, category:item.category, address:item.addr||'' }),
-            }).then(saved => { if (saved) syncTravelLogFromServer(); });
-        });
+            })
+        )).then(saved => { if (saved.some(Boolean)) syncTravelLogFromServer(); });
     }
 }
 function removeFromTravelLog(logId) {
@@ -164,7 +181,8 @@ function renderTravelLog() {
     const byOrigin = log.filter(e => {
         const o = e.origin || 'cart';
         if (_historyFilter === 'cart') return o === 'cart';
-        if (_historyFilter === 'rec')  return o === 'random' || o === 'weather';
+        /* 추천 종류가 늘어나도 빠지지 않도록 "직접 담은 곳이 아닌 것"으로 고른다 */
+        if (_historyFilter === 'rec')  return o !== 'cart';
         return true;
     });
 
@@ -185,6 +203,8 @@ function renderTravelLog() {
     const originBadge = {
         random:  ['🎲 랜덤추천', '#F3EEFF', '#6B46C1'],
         weather: ['🌤️ 날씨추천', '#E8F3FF', '#2E5FA3'],
+        product: ['✨ 맞춤코스', '#FFF3E0', '#A85B00'],
+        barrier: ['♿ 무장애추천', '#EAF6EE', '#1F7A4D'],
     };
     list.innerHTML = shown.map(entry=>{
         const badge = originBadge[entry.origin];

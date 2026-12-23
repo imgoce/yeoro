@@ -1,11 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 안드로이드 15부터 앱 화면이 상태바·내비게이션바 뒤까지 채워진다(API 35 이상 대상 앱).
+     그래서 맨 위와 맨 아래에 색을 칠한 칸을 두고, WebView는 그 사이에만 놓는다.
+     두 칸의 높이는 MainActivity가 기기마다 다른 실제 크기에 맞춘다. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <View
+        android:id="@+id/statusBarArea"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="@color/status_bar" />
 
     <WebView
         android:id="@+id/webView"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="0dp"
+        android:layout_weight="1" />
 
-</FrameLayout>
+    <View
+        android:id="@+id/navigationBarArea"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="@color/navigation_bar_light" />
+
+</LinearLayout>

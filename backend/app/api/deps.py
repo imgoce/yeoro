@@ -7,12 +7,15 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import SessionLocal
+from app.db.startup import prepare_database
 from app.models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 
 def get_db() -> Generator[Session, None, None]:
+    # 서버가 뜰 때 DB가 죽어 있었다면 여기서 테이블 준비를 다시 시도한다 (끝났으면 바로 지나간다)
+    prepare_database()
     db = SessionLocal()
     try:
         yield db

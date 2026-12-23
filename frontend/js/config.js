@@ -79,7 +79,9 @@ const API_CONFIG = {
     KAKAO_REDIRECT_URI: window.location.origin + window.location.pathname,
     /* 카카오 콘솔 [플랫폼 > Web]에 등록된 도메인 — 접속 환경에 따라 자동 결정 */
     KAKAO_WEB_ORIGIN: resolveKakaoWebOrigin(),
-    TOUR_AREA_CODE: '8',   // 세종시 지역코드
+    /* 세종시 법정동 시도코드. 관광공사가 예전 지역코드(areaCode=8)를 없애는 중이라
+       그 값으로 부르면 세종 장소가 3곳만 온다(2026-12-22 확인). 세종은 다섯 자리다. */
+    TOUR_LDONG_CODE: '36110',
     WEATHER_NX: 66,        // 기상청 격자 좌표 (세종시)
     WEATHER_NY: 103,
     MEDICAL_SIDO_CD: '410000',  // 심평원 병원정보 시도코드(세종). 병원정보가 안 나오면 이 값을 확인.

@@ -4,7 +4,8 @@
 
    코스 짜는 방식 (사용자가 하루를 보내는 순서에 맞춤)
      당일치기 : 관광지 → 음식점 → 카페 → 관광지          (4곳)
-     1박 2일  : 관광지 → 음식점 → 카페 → 관광지 → 관광지 → 카페 (6곳)
+     1박 2일  : 하루씩 나눠, 날마다 관광지로 시작해 점심을 먹는다
+   어느 장소를 넣고 어떤 순서로 돌지는 course.js의 규칙(동선·식사·야경·휴관일)을 따른다.
    ────────────────────────────────────────────────────────────────*/
 
 /* 관광지 취향 — 관광공사 분류(cat2)와 무장애 정보로 가른다 */
@@ -67,28 +68,37 @@ function renderCountPicker() {
     const hint = document.getElementById('prod-count-hint');
     if (hint) {
         const names = { spot:'관광지', meal:'음식점', cafe:'카페' };
-        hint.textContent = buildCoursePlan(_courseCount, _tripType).map(s => names[s]).join(' → ');
+        const days = buildCoursePlan(_courseCount, _tripType).map(d => d.map(s => names[s]).join(' → '));
+        hint.innerHTML = days.length === 1 ? days[0]
+            : days.map((d, i) => `<b>${i + 1}일차</b> ${d}`).join('<br>');
     }
 }
 
-/* 고른 장소 수에 맞춰 코스 순서를 만든다.
+/* 고른 장소 수에 맞춰 날짜별 순서를 만든다. [[1일차…], [2일차…]]
    하루를 보내는 흐름을 따른다 — 관광지로 시작해 식사와 카페를 사이에 끼운다.
-     3곳  : 관광지 → 음식점 → 관광지
-     4곳  : 관광지 → 음식점 → 카페 → 관광지
-     6곳  : 관광지 → 음식점 → 카페 → 관광지 → 관광지 → 카페
-   1박 2일은 중간에 식사가 한 번 더 들어간다(둘째 날 점심). */
+     3곳 : 관광지 → 음식점 → 관광지
+     4곳 : 관광지 → 음식점 → 카페 → 관광지
+     6곳 : 관광지 → 음식점 → 카페 → 관광지 → 관광지 → 음식점(저녁)
+   1박 2일은 날마다 점심이 들어가고, 7곳부터는 첫날 저녁도 들어간다. */
+const COURSE_DAY_FLOW = {
+    1: ['spot'],
+    2: ['spot','meal'],
+    3: ['spot','meal','spot'],
+    4: ['spot','meal','cafe','spot'],
+    5: ['spot','meal','cafe','spot','spot'],
+    6: ['spot','meal','cafe','spot','spot','meal'],
+};
+const OVERNIGHT_FLOW = {
+    5:  [['spot','meal','spot'], ['spot','meal']],
+    6:  [['spot','meal','cafe','spot'], ['spot','meal']],
+    7:  [['spot','meal','spot','spot','meal'], ['spot','meal']],
+    8:  [['spot','meal','spot','spot','meal'], ['spot','meal','spot']],
+    9:  [['spot','meal','cafe','spot','spot','meal'], ['spot','meal','spot']],
+    10: [['spot','meal','cafe','spot','spot','meal'], ['spot','meal','cafe','spot']],
+};
 function buildCoursePlan(count, tripType) {
-    /* 하루를 보내는 기본 흐름. 필요한 개수만큼 앞에서 잘라 쓴다.
-       관광지로 시작 → 식사 → 카페에서 쉬고 → 관광지 두 곳 → 다시 식사… */
-    const FLOW = ['spot','meal','cafe','spot','spot','meal','cafe','spot','spot','meal','cafe','spot'];
-    const plan = FLOW.slice(0, Math.max(1, Math.min(count, FLOW.length)));
-
-    /* 1박 2일인데 식사가 한 번뿐이면 마지막을 식사로 바꿔 균형을 맞춘다
-       (둘째 날 점심이 없는 코스가 되지 않도록) */
-    if (tripType === 'overnight' && plan.filter(s => s === 'meal').length < 2 && plan.length >= 5) {
-        plan[plan.length - 1] = 'meal';
-    }
-    return plan;
+    if (tripType === 'overnight') return [...OVERNIGHT_FLOW[Math.max(5, Math.min(10, count))]];
+    return [COURSE_DAY_FLOW[Math.max(1, Math.min(6, count))]];
 }
 
 function themeChipHtml(t, picked) {
@@ -140,69 +150,68 @@ function pickByThemes(pool, themes, picks) {
     return hit.length ? hit : [...pool];                  // 고른 취향에 맞는 곳이 없으면 전체에서
 }
 
-/* 목록에서 중복 없이 n개 뽑기 */
-function drawUnique(pool, n, used) {
-    const rest = pool.filter(p => !used.has(p.id));
-    const out = [];
-    while (rest.length && out.length < n) {
-        const [picked] = rest.splice(Math.floor(Math.random() * rest.length), 1);
-        used.add(picked.id);
-        out.push(picked);
-    }
-    return out;
-}
-
 async function generateTravelProduct() {
-    const box = document.getElementById('schedule-timeline-box');
-    changeScreen('schedule');
-    box.innerHTML = `<div style="text-align:center;padding:32px;color:var(--yeoro-muted);">✨ 취향에 맞는 코스를 짜는 중...</div>`;
-    hideRecommendActions();
+    const seq = beginCourse('✨ 취향에 맞는 코스를 짜는 중...');
+    const { spots, foods } = await loadCoursePlaces();
+    if (seq !== _courseSeq) return;
 
-    const [spots, foods] = await Promise.all([
-        getPlaces('관광명소', { withDrive:false }),
-        getPlaces('먹거리',   { withDrive:false }),
-    ]);
-
-    /* 취향으로 후보를 좁힌다 */
-    const spotPool = pickByThemes(spots, SPOT_THEMES, _spotPicks);
-    const cafeRule = FOOD_THEMES.find(t => t.key === 'cafe');
-    const cafePool = foods.filter(p => cafeRule.match(p));
+    /* 취향으로 후보를 좁힌다. 골프장·캠핑장은 '체험·레포츠'를 골랐을 때만 넣는다. */
+    const wantsActivity = _spotPicks.has('experience');
+    const spotPool = pickByThemes(spots.filter(p => wantsActivity || isCourseSpot(p)), SPOT_THEMES, _spotPicks);
+    const cafePool = foods.filter(p => placeKind(p) === 'cafe');
     const mealPool = pickByThemes(
-        foods.filter(p => !cafeRule.match(p)),          // 카페가 아닌 식사 장소
+        foods.filter(isMealPlace),                      // 카페가 아닌 식사 장소
         FOOD_THEMES.filter(t => t.key !== 'cafe'),
         new Set([..._foodPicks].filter(k => k !== 'cafe'))
     );
+    /* '무장애'를 골랐으면 식당과 카페도 무장애 정보가 있는 곳을 먼저 쓴다 */
+    const barrierOnly = list => {
+        if (!_spotPicks.has('barrierfree')) return list;
+        const ok = list.filter(isBarrierFreeReady);
+        return ok.length >= 3 ? ok : list;
+    };
 
-    /* 코스 순서 — 고른 장소 수에 맞춰 하루 동선대로 배치 */
+    /* 코스 순서 — 고른 장소 수에 맞춰 날짜별로 자리를 만든다 */
     const plan = buildCoursePlan(_courseCount, _tripType);
-
-    const used = new Set();
-    const course = [];
-    plan.forEach(slot => {
-        const pool = slot === 'spot' ? spotPool : slot === 'cafe' ? cafePool : mealPool;
-        const [got] = drawUnique(pool.length ? pool : spots, 1, used);
-        if (got) course.push(got);
+    const firstLength = slotsLength(timeSlots(plan[0], DAY_START, new Date()));
+    const clock = planClock(firstLength, _tripType === 'overnight' ? HM(13) : LAST_START);
+    /* 점심때에 출발하면 관광지보다 점심을 먼저 먹는다 */
+    if (!clock.offset && clock.first >= HM(11, 40) && clock.first <= HM(13, 40) && plan[0][1] === 'meal') {
+        const [spot, meal, ...rest] = plan[0];
+        plan[0] = [meal, spot, ...rest];
+    }
+    const slots = plan.flatMap((types, day) => {
+        const date = addDays(clock.date, day);
+        return timeSlots(types, day ? DAY_START : clock.first, date).map(s => ({ ...s, day, date }));
     });
 
-    if (!course.length) {
-        box.innerHTML = `<p class="text-center py-4 small m-0" style="color:var(--yeoro-muted);">추천할 장소를 찾지 못했어요.</p>`;
-        return;
-    }
+    const themes = SPOT_THEMES.filter(t => _spotPicks.has(t.key) && t.key !== 'barrierfree');
+    const foodThemes = FOOD_THEMES.filter(t => _foodPicks.has(t.key));
+    const course = await designCourse('product', slots, {
+        spot: spotPool,
+        night: spots.filter(p => !_spotPicks.has('barrierfree') || isBarrierFreeReady(p)),
+        meal: barrierOnly(mealPool), cafe: barrierOnly(cafePool),
+    }, {
+        offset: clock.offset,
+        /* 고른 취향에 맞아서 들어간 곳은 그 취향을 이유로 보여준다 */
+        reasons: places => Object.fromEntries(places.map(p => {
+            const rule = (p.category === '먹거리' ? foodThemes : themes).find(t => t.match(p));
+            if (!rule) return [p.id, []];
+            const [icon, ...label] = rule.label.split(' ');
+            return [p.id, [[icon, label.join(' ')]]];
+        })),
+    });
+    if (seq !== _courseSeq) return;
+    if (!course) { scheduleMessage('추천할 장소를 찾지 못했어요.'); return; }
 
-    cart = course;
-    syncCartBadge();
-    await recalculateAndSortRouteInOrder();   // 취향 코스는 짠 순서를 그대로 유지한다
+    await presentCourse(course, seq);
 
     /* 어떤 상품인지 안내 배너 */
-    const banner = document.getElementById('weather-banner');
-    if (banner) {
-        const tripName = _tripType === 'overnight' ? '1박 2일' : '당일치기';
-        const picked = [...SPOT_THEMES, ...FOOD_THEMES]
-            .filter(t => _spotPicks.has(t.key) || _foodPicks.has(t.key))
-            .map(t => t.label).join(' · ');
-        banner.innerHTML = `✨ <b>${tripName} 맞춤 코스 · ${course.length}곳</b>` +
-            (picked ? `<br><span style="font-size:.9em;">고른 취향: ${picked}</span>` : '');
-        banner.classList.remove('hidden');
-    }
+    const tripName = _tripType === 'overnight' ? '1박 2일' : '당일치기';
+    const picked = [...SPOT_THEMES, ...FOOD_THEMES]
+        .filter(t => _spotPicks.has(t.key) || _foodPicks.has(t.key))
+        .map(t => t.label).join(' · ');
+    setScheduleBanner(`✨ <b>${tripName} 맞춤 코스 · ${cart.length}곳</b>` +
+        (picked ? `<br><span style="font-size:.9em;">고른 취향: ${picked}</span>` : ''));
     showRecommendActions('product');
 }

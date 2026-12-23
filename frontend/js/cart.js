@@ -107,12 +107,9 @@ async function onCartAddSearch(value) {
         SEARCH_CATEGORIES.map(c => getPlaces(c, { withDrive:false })));
     if (seq !== _cartSearchSeq) return;   // 그 사이 검색어가 바뀌었으면 버린다
 
-    const nq = q.toLowerCase();
     const seen = new Set();
     _cartSearchHits = lists.flat().filter(p => {
-        if (seen.has(p.id)) return false;
-        const hay = `${p.name||''} ${p.addr||''} ${p.desc||''}`.toLowerCase();
-        if (!hay.includes(nq)) return false;
+        if (seen.has(p.id) || !placeMatches(p, q)) return false;   // 무장애 문구("수유실")로도 찾는다
         seen.add(p.id); return true;
     }).slice(0, 20);
     renderCartAddResults();
